@@ -1,8 +1,8 @@
 #define PROGRAM_NAME      "RASM"
 #define PROGRAM_VERSION   "3.3"
-#define PROGRAM_SUBVERSION   ".4"
-#define PROGRAM_VERSION_FLOAT   "3.34"
-#define PROGRAM_DATE      "13/11/2026"
+#define PROGRAM_SUBVERSION   ".5"
+#define PROGRAM_VERSION_FLOAT   "3.35"
+#define PROGRAM_DATE      "29/11/2026"
 #define PROGRAM_COPYRIGHT "© 2017 BERGE Edouard / roudoudou"
 #ifndef SUPERFAST
 #define RELEASE_NAME      "Monolith"

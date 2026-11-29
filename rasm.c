@@ -1735,6 +1735,20 @@ A-Z variable ou fonction (cos, sin, tan, sqr, pow, mod, and, xor, mod, ...)
 #define AutomateDigitDefinition ".0123456789"
 #define AutomateHexaDefinition "0123456789ABCDEF"
 
+/* W qui donne la priorité absolue à la taille (réglage de lzt4_crunch) */
+#define LZT4_W_SIZE 1000000.0
+
+/* parsing optimal pour le format ; NULL en cas d'erreur (entrée vide, mémoire, vérification). */
+unsigned char *lzt4_crunch(unsigned char *inputdata,int inputlen,int *outputlen);
+
+/* Idem avec le compromis taille/vitesse w : le parsing minimise
+ *   w * (octets du flux) + (NOPs de décompression)
+ * w = "valeur" en NOPs d'un octet de flux, de 0 (le plus rapide et inutilisable) à LZT4_W_SIZE
+ * (taille d'abord), résolution 1/16 ; plage utile constatée : 8 à 32.
+ * *nopDecrunch (si non NULL) reçoit la durée prévue de lzt_decrunch4fast,
+ * de sa première instruction à son ret compris (le call n'est pas compté). */
+unsigned char *lzt4_crunch_w(unsigned char *inputdata,int inputlen,int *outputlen,double w,int *nopDecrunch);
+
 #ifndef NO_3RD_PARTIES
 unsigned char *LZ4_crunch(unsigned char *data, int zelen, int *retlen){
 	unsigned char *lzdest=NULL;
@@ -3319,10 +3333,10 @@ void FreeAssenv(struct s_assenv *ae)
 	}
 
 	for (i=0;i<BANK_MAX_NUMBER;i++) {
-		if (ae->iwnamebank[i]) free(ae->iwnamebank[i]);
+		if (ae->iwnamebank[i]) MemFree(ae->iwnamebank[i]);
 	}
 	for (i=0;i<256;i++) {
-		if (ae->iwnameromsna[i]) free(ae->iwnameromsna[i]);
+		if (ae->iwnameromsna[i]) MemFree(ae->iwnameromsna[i]);
 	}
 	for (i=0;i<ae->nbbank;i++) {
 		if (ae->mem[i]) MemFree(ae->mem[i]);
@@ -15184,7 +15198,7 @@ void amsdos_build_entries(struct s_assenv *ae,struct s_edsk_global_struct *edsk,
 					for (j=0;j<16;j++) {
 						if (edsk->floppy_directory[i].blocks[j]) filealloc++;
 					}
-					free(edsk->floppy_entries[iname].data);
+					MemFree(edsk->floppy_entries[iname].data);
 					edsk->floppy_entries[iname].data=calloc(1,filealloc*1024); \
 				}
 			}
@@ -15765,7 +15779,7 @@ void __edsk_free(struct s_assenv *ae,struct s_edsk_global_struct *edsk) {
 	MemFree(edsk->track);
 	// amsdos things
 	for (i=0;i<64;i++) {
-		if (edsk->floppy_entries[i].data && edsk->floppy_entries[i].isondisk) free(edsk->floppy_entries[i].data);
+		if (edsk->floppy_entries[i].data && edsk->floppy_entries[i].isondisk) MemFree(edsk->floppy_entries[i].data);
 	}
 	MemFree(edsk);
 }
@@ -19229,6 +19243,29 @@ void __LZEXO(struct s_assenv *ae) {
 	ae->lz=ae->ilz;
 	ObjectArrayAddDynamicValueConcat((void**)&ae->lzsection,&ae->ilz,&ae->mlz,&curlz,sizeof(curlz));
 }
+void __LZT(struct s_assenv *ae) {
+	struct s_lz_section curlz={0};
+
+	if (!ae->wl[ae->idx].t) {
+		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"LZ directive does not need any parameter\n");
+		return;
+	}
+	if (ae->lz>=0 && ae->lz<ae->ilz && ae->lzsection[ae->ilz-1].lzversion) {
+		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"Cannot start a new LZ section inside another one (%d)\n",ae->lz);
+		FreeAssenv(ae);
+		exit(-5);
+	}
+	curlz.iexpr=ae->ie;
+	curlz.ilabel=ae->il;
+	curlz.iw=ae->idx;
+	curlz.iorgzone=ae->io-1;
+	curlz.ibank=ae->activebank;
+	curlz.memstart=ae->outputadr;
+	curlz.memend=-1;
+	curlz.lzversion=50;
+	ae->lz=ae->ilz;
+	ObjectArrayAddDynamicValueConcat((void**)&ae->lzsection,&ae->ilz,&ae->mlz,&curlz,sizeof(curlz));
+}
 void __LZ48(struct s_assenv *ae) {
 	struct s_lz_section curlz={0};
 
@@ -20919,7 +20956,7 @@ void __COMZ(struct s_assenv *ae, int icomz) {
 
 	ae->codeadr=ae->comz[icomz].address;
 
-	newcomz=malloc(1);
+	newcomz=MemMalloc(1);
 	newcomz[0]=0;
 	while (ae->wl[ae->idx].t!=1) {
 		if (!StringIsQuote(ae->wl[ae->idx+1].w)) {
@@ -24045,6 +24082,26 @@ if (curhexbin->crunch) printf("CRUNCHED! (%d)\n",curhexbin->crunch);
 						rasm_printf(ae,KVERBOSE"crunched with LZ49 into %d byte(s)\n",outputidx);
 						#endif
 						break;
+					case 50:
+						// look for LZT4W variable
+						// LZT4W 0x34545A1B
+						// LZT4_W_SIZE
+						{
+						struct s_expr_dico *curdic;
+						double w=LZT4_W_SIZE;
+						curdic=SearchDico(ae,"LZT4W",0x34545A1B);
+						if (curdic) {
+							w=curdic->v;
+							if (w<3) w=3; // irrelevant to target less
+						}
+						newdata=lzt4_crunch_w(outputdata,outputidx,&outputidx,w,NULL);
+						}
+						MemFree(outputdata);
+						outputdata=newdata;
+						#if TRACE_PREPRO
+						rasm_printf(ae,KVERBOSE"crunched with LZT into %d byte(s)\n",outputidx);
+						#endif
+						break;
 					default:break;
 				}
 
@@ -24618,6 +24675,7 @@ struct s_asm_keyword instruction[]={
 {"LZSA1",0,0,__LZSA1},
 {"LZSA2",0,0,__LZSA2},
 {"LZ4",0,0,__LZ4},
+{"LZT",0,0,__LZT},
 {"LZ48",0,0,__LZ48},
 {"LZ49",0,0,__LZ49},
 {"LZCLOSE",0,0,__LZCLOSE},
@@ -25806,6 +25864,20 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 							break;
 						case 49:
 							lzdata=LZ49_crunch(input_data,input_size,&lzlen);
+							break;
+						case 50:
+                                                	// LZT4W 0x34545A1B
+	                                                // LZT4_W_SIZE
+        	                                        {
+                	                                struct s_expr_dico *curdic;
+                        	                        double w=LZT4_W_SIZE;
+                                	                curdic=SearchDico(ae,"LZT4W",0x34545A1B);
+                                        	        if (curdic) {
+                                                	        w=curdic->v;
+                                                        	if (w<3) w=3; // irrelevant to target less
+	                                                }
+        	                                        lzdata=lzt4_crunch_w(input_data,input_size,&lzlen,w,NULL);
+                	                                }
 							break;
 						default:
 							MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"Crunch method not available in this version\n");
@@ -27306,9 +27378,9 @@ printf("lab[%s]\n",ae->label[i].name);
 									rasm_printf(ae,KIO"Write Z80 DLL file %s (%d bytes)\n",TMP_filename,maxmem-minmem+relocsize);
 									FileWriteBinary(TMP_filename,(char*)relocbuffer,relocsize);
 
-									free(relocbuffer);
-									free(relocdest);
-									free(rwrite);
+									MemFree(relocbuffer);
+									MemFree(relocdest);
+									MemFree(rwrite);
 
 									// append legacy binary output
 									if (maxmem-minmem>0) {
@@ -28668,7 +28740,8 @@ if (!idx) printf("L%05d=[%s]\n",l,listing[l].listing);
 							   if (strncmp(&listing[l].listing[idx+4],"UDE",3)==0)  {include=1;incCheck=7;} else
 							   if (strncmp(&listing[l].listing[idx+4],"48",2)==0)   {include=48;incCheck=6;} else
 							   if (strncmp(&listing[l].listing[idx+4],"49",2)==0)   {include=49;incCheck=6;} else
-							   if (strncmp(&listing[l].listing[idx+4],"Z4",2)==0)   {include=4;incCheck=6;}
+							   if (strncmp(&listing[l].listing[idx+4],"Z4",2)==0)   {include=4;incCheck=6;} else
+							   if (strncmp(&listing[l].listing[idx+4],"ZT",2)==0)   {include=50;incCheck=6;}
 							   break;
 						 case 'W': if (strncmp(&listing[l].listing[idx+4],"AV",2)==0)   {include=10;incCheck=6;}
 							   break;
@@ -30233,6 +30306,13 @@ int RasmAssembleInfoParam(const char *datain, int lenin, unsigned char **dataout
 #define AUTOTEST_INCBIN1	"incbin 'autotest_include.raw'"
 #define AUTOTEST_INCBIN2	"incbin 'autotest_include.raw',1000"
 #define AUTOTEST_INCBIN3	"incbin 'autotest_include.raw',0,1000"
+
+#define AUTOTEST_LZT_A	"lzt : incbin 'autotest_include.raw' : lzclose"
+#define AUTOTEST_LZT_B	"inclzt 'autotest_include.raw'"
+#define AUTOTEST_LZT_C	"inclzt 'autotest_include.raw',100"
+#define AUTOTEST_LZT_D	"lzt : incbin 'autotest_include.raw',100 : lzclose"
+#define AUTOTEST_LZT_E	"inclzt 'autotest_include.raw',0,1000"
+#define AUTOTEST_LZT_F	"lzt : incbin'autotest_include.raw',0,1000 : lzclose"
 
 #define AUTOTEST_LZ4_A	"lz4 : incbin 'autotest_include.raw' : lzclose"
 #define AUTOTEST_LZ4_B	"inclz4 'autotest_include.raw'"
@@ -34113,6 +34193,34 @@ printf("testing LZ4 variant+size OK\n");
 printf("*** LZ4/LZEXO/LZX0/LZX7tests disabled as there is no 3rd parties support for this version ***\n");
 #endif
 
+	ret=RasmAssemble(AUTOTEST_LZT_A,strlen(AUTOTEST_LZT_A),&opcode,&opcodelen);
+	if (!ret && opcodelen==586) {} else {printf("Autotest %03d ERROR (INCBIN + LZT segment)\n",cpt);MiniDump(opcode,opcodelen);exit(-1);}
+	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
+printf("testing INCBIN + LZT segment OK\n");
+
+	ret=RasmAssemble(AUTOTEST_LZT_B,strlen(AUTOTEST_LZT_B),&opcode,&opcodelen);
+	if (!ret && opcodelen==586) {} else {printf("Autotest %03d ERROR (INCLZT)\n",cpt);MiniDump(opcode,opcodelen);exit(-1);}
+	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
+printf("testing INCLZT OK\n");
+
+	ret=RasmAssemble(AUTOTEST_LZT_C,strlen(AUTOTEST_LZT_C),&opcode,&opcodelen);
+	if (!ret) {} else {printf("Autotest %03d ERROR (INCLZT+offset)\n",cpt);MiniDump(opcode,opcodelen);exit(-1);}
+	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
+	i=opcodelen;
+	ret=RasmAssemble(AUTOTEST_LZT_D,strlen(AUTOTEST_LZT_D),&opcode,&opcodelen);
+	if (!ret && i==opcodelen) {} else {printf("Autotest %03d ERROR (LZT+INCBIN+offset)\n",cpt);MiniDump(opcode,opcodelen);exit(-1);}
+	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
+printf("testing LZT variant+offset OK\n");
+
+	ret=RasmAssemble(AUTOTEST_LZT_E,strlen(AUTOTEST_LZT_E),&opcode,&opcodelen);
+	if (!ret) {} else {printf("Autotest %03d ERROR (INCLZT+size)\n",cpt);MiniDump(opcode,opcodelen);exit(-1);}
+	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
+	i=opcodelen;
+	ret=RasmAssemble(AUTOTEST_LZT_F,strlen(AUTOTEST_LZT_F),&opcode,&opcodelen);
+	if (!ret && i==opcodelen) {} else {printf("Autotest %03d ERROR (LZT+INCBIN+size)\n",cpt);MiniDump(opcode,opcodelen);exit(-1);}
+	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
+printf("testing LZT variant+size OK\n");
+
 	ret=RasmAssemble(AUTOTEST_LZ48_A,strlen(AUTOTEST_LZ48_A),&opcode,&opcodelen);
 	if (!ret && opcodelen==738) {} else {printf("Autotest %03d ERROR (INCBIN + LZ48 segment)\n",cpt);MiniDump(opcode,opcodelen);exit(-1);}
 	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
@@ -34658,6 +34766,46 @@ printf("testing ZX7 (Z80 simulation with dzx7_turbo) OK\n");cpt++;
 
 	FileRemoveIfExists("./decrunch/lzDataTest.zx7");
 
+	// LZT
+
+	#define AUTOTEST_Z80_LZT__CRUNCH "inclzt './decrunch/lzDataTest.bin' : save './decrunch/lzDataTest.lzt',0,$ "
+	ret=RasmAssemble(AUTOTEST_Z80_LZT__CRUNCH,strlen(AUTOTEST_Z80_LZT__CRUNCH),&opcode,&opcodelen);
+	if (!ret && FileGetSize("./decrunch/lzDataTest.lzt")==14180) {} else {printf("Autotest %03d ERROR (crunching lzDataTest with LZT ret=%d len=%d)\n",cpt,ret,opcodelen);exit(-1);}
+	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
+printf("testing LZT (crunching with INCLZT OK\n");
+
+	#define AUTOTEST_Z80_LZT__DECRUNCH "org #100 : ld sp,#38 : ld hl,#C000 : ld de,#1000 : call lzt_decrunch4fast : jr #FE : include 'decrunch/lzt_decrunch4fast.asm' : org #C000 : incbin './decrunch/lzDataTest.lzt' "
+	ret=RasmAssemble(AUTOTEST_Z80_LZT__DECRUNCH,strlen(AUTOTEST_Z80_LZT__DECRUNCH),&opcode,&opcodelen);
+	if (!ret) {} else {printf("Autotest %03d ERROR (assembling decrunch tester for Z80 simulation)\n",cpt);exit(-1);}
+printf("testing LZT (assembling decruncher with crunched lzDataTest) OK\n");cpt++;
+	if (!z80_runTest(&myCPU,0x100, 0xFE, 20000000,opcode,0x100,opcodelen,0xFE,0x180)) { printf("Autotest %d ERROR : Z80 emulation took too much time\n",cpt);exit(-1); }
+	if (opcode) MemFree(opcode);opcode=NULL;
+	// check decrunched data is valid
+	lzCompare=_internal_readbinaryfile("./decrunch/lzDataTest.bin",&lzSize);
+	//printf("nbinstr=%ld lzSize=%d\n",myCPU.nbinstructions,lzSize);
+	if (myCPU.nbinstructions!=51370 || lzSize!=29158 || memcmp(lzCompare,&myCPU.userdata[0]+0x1000,29158)) { printf("Autotest %d ERROR : Z80 emulation for LZT decrunch failed (size=%d)\n",cpt,lzSize);exit(-1); } 
+printf("testing LZT (Z80 simulation with lzt_decrunch4fast) OK\n");cpt++;
+
+	FileRemoveIfExists("./decrunch/lzDataTest.lzt");
+
+	#define AUTOTEST_Z80_LZT_i_CRUNCH "lzt : incbin './decrunch/lzDataTest.bin' : lzclose : lafin : save './decrunch/lzDataTest.lzt',0,lafin "
+	ret=RasmAssemble(AUTOTEST_Z80_LZT_i_CRUNCH,strlen(AUTOTEST_Z80_LZT_i_CRUNCH),&opcode,&opcodelen);
+	if (!ret && FileGetSize("./decrunch/lzDataTest.lzt")==14180) {} else {printf("Autotest %03d ERROR (crunching lzDataTest with LZTret=%d len=%d)\n",cpt,ret,opcodelen);exit(-1);}
+	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
+printf("testing LZT (crunching with LZT OK\n");
+
+	ret=RasmAssemble(AUTOTEST_Z80_LZT__DECRUNCH,strlen(AUTOTEST_Z80_LZT__DECRUNCH),&opcode,&opcodelen);
+	if (!ret) {} else {printf("Autotest %03d ERROR (assembling decrunch tester for Z80 simulation)\n",cpt);exit(-1);}
+	if (!z80_runTest(&myCPU,0x100, 0xFE, 20000000,opcode,0x100,opcodelen,0xFE,0x180)) { printf("Autotest %d ERROR : Z80 emulation took too much time\n",cpt);exit(-1); }
+	if (opcode) MemFree(opcode);opcode=NULL;
+	// check decrunched data is valid
+	lzCompare=_internal_readbinaryfile("./decrunch/lzDataTest.bin",&lzSize);
+	//printf("nbinstr=%ld\n",myCPU.nbinstructions);
+	if (myCPU.nbinstructions!=51370 || lzSize!=29158 || memcmp(lzCompare,&myCPU.userdata[0]+0x1000,29158)) { printf("Autotest %d ERROR : Z80 emulation for LZT decrunch failed (size=%d)\n",cpt,lzSize);exit(-1); } 
+printf("testing LZT (Z80 simulation with lzt_decrunch4fast) OK\n");cpt++;
+
+	FileRemoveIfExists("./decrunch/lzDataTest.lzt");
+
 	// LZ48
 
 	#define AUTOTEST_Z80_LZ48__CRUNCH "incl48 './decrunch/lzDataTest.bin' : save './decrunch/lzDataTest.l48',0,$ "
@@ -34876,6 +35024,271 @@ printf("checking memory\n");
 
 #endif // RASM_PRODUCTION_WITHOUT_AUTOTEST
 
+/******************************************************
+LZT4
+******************************************************/
+/*
+ * lzt4 : compresseur LZT format 4, pour lzt_decrunch4fast.asm (Z80)
+ *
+ * Flux : répétition de [littérale][jeton]
+ *   littérale : 1 octet longueur (1..255) puis les octets
+ *   jeton #80..#FF : clef proche, offset -128..-1, puis 1 octet = 2*longueur+bit (longueur 3..127)
+ *                    bit à 1 : suit 1 octet littéral, puis directement un jeton
+ *   jeton #05..#7F : clef distante, longueur 5..127, puis offset 16 bits négatif (poids faible d'abord)
+ *   jeton #01      : une autre littérale suit (littérales de plus de 255 octets)
+ *   jeton #00      : fin
+ *
+ * Parsing optimal (programmation dynamique) sur le coût octets*W + NOPs,
+ * NOPs calculés avec le modèle exact de lzt_decrunch4fast.asm.
+ */
+
+#define LZT4_SHORT_MIN    3
+#define LZT4_SHORT_MAX    127
+#define LZT4_SHORT_WINDOW 128
+#define LZT4_LONG_MIN     5     
+#define LZT4_LONG_MAX     127
+#define LZT4_LONG_WINDOW  65535
+#define LZT4_LIT_MAX      255
+
+#define LZT4_HASH_BITS 16
+#define LZT4_HASH_SIZE (1<<LZT4_HASH_BITS)
+                                
+typedef long long lzt4_i64;
+#define LZT4_INF ((lzt4_i64)1<<60)
+#define LZT4_NOPSCALE 16   /* W est exprimé en 1/16 de NOP par octet */
+
+/* ---------- modèle de lzt_decrunch4fast.asm (NOPs) ----------
+ * litNops   : lecture de la longueur + ldir (6k-1) + lecture et test du jeton (8)
+ * shortNops : clef proche jusqu'au retour en .literal (srl c : jr nc pris)
+ * flagNops  : clef proche + octet littéral (inc c : ldi) + copie du test de jeton
+ * flagExtra : jp .longOffset si le jeton suivant n'est pas une clef proche
+ * longNops  : clef distante, littérale recopiée après elle
+ * contNops  : jeton #01 : ret z, cp 5, jr c pris */
+static int lzt4_litNops(int k)   { return 6*k+11; }
+static int lzt4_shortNops(int l) { return 6*l+19; }
+static int lzt4_flagNops(int l)  { return 6*l+32; }
+static int lzt4_longNops(int l)  { return 6*l+21; }
+static const int lzt4_flagExtra=3;
+static const int lzt4_contNops=7;
+/* entrée (ld b,0 : jr .literal) + sortie (ret z pris), hors call */
+static const int lzt4_fixedNops=9;
+
+static int lzt4_hash3(const unsigned char *p)
+{
+        return ((p[0]<<8)^(p[1]<<4)^p[2]^(p[0]>>3)*2654435761u)&(LZT4_HASH_SIZE-1);
+}
+ 
+static int lzt4_matchLen(const unsigned char *src,int pos,int off,int maxLen)
+{       
+        int l=0;
+        while (l<maxLen && src[pos+l]==src[pos-off+l]) l++;
+        return l; 
+}
+/* meilleures clefs à chaque position (une clef plus courte reste valide au même offset) */
+static int lzt4_findMatches(const unsigned char *src,int n,int *sLen,int *sOff,int *lLen,int *lOff)
+{
+        int *head=MemMalloc(LZT4_HASH_SIZE*sizeof(int));
+        int *prev=MemMalloc((n+1)*sizeof(int));
+        int pos,i,off,l,cand;
+        if (!head || !prev) { MemFree(head); MemFree(prev); return -1; }
+        for (i=0;i<LZT4_HASH_SIZE;i++) head[i]=-1;
+        for (pos=0;pos<n;pos++) {
+                /* la dernière position est réservée à la littérale finale */
+                int limit=n-1-pos;
+                sLen[pos]=lLen[pos]=0; sOff[pos]=lOff[pos]=0;
+                if (limit>=LZT4_SHORT_MIN) {
+                        for (off=1;off<=LZT4_SHORT_WINDOW && off<=pos;off++) {
+                                l=lzt4_matchLen(src,pos,off,limit<LZT4_SHORT_MAX?limit:LZT4_SHORT_MAX);
+                                if (l>sLen[pos]) { sLen[pos]=l; sOff[pos]=off; }
+                        }
+                        if (sLen[pos]<LZT4_SHORT_MIN) sLen[pos]=0;
+                }
+                if (limit>=LZT4_LONG_MIN && pos+2<n) {
+                        for (cand=head[lzt4_hash3(src+pos)];cand>=0 && pos-cand<=LZT4_LONG_WINDOW;cand=prev[cand]) {
+                                l=lzt4_matchLen(src,pos,pos-cand,limit<LZT4_LONG_MAX?limit:LZT4_LONG_MAX);
+                                if (l>lLen[pos]) { lLen[pos]=l; lOff[pos]=pos-cand; if (l==LZT4_LONG_MAX) break; }
+                        }
+                        if (lLen[pos]<LZT4_LONG_MIN) lLen[pos]=0;
+                }
+                if (pos+2<n) { int h=lzt4_hash3(src+pos); prev[pos]=head[h]; head[h]=pos; }
+        }
+        MemFree(head); MemFree(prev);
+        return 0;
+}
+
+/* un tour = une littérale suivie d'un jeton
+ * mLen>0 : clef ; mLen==0 : fin ; mLen==-1 : littérale chaînée
+ * flag : clef proche suivie d'un octet littéral, le tour suivant a une littérale vide */
+typedef struct { int litLen; int mLen; int mOff; int isLong; int flag; } lzt4Round;
+
+/* parsing optimal
+ * f[i]  : coût depuis i, une littérale (>=1) commence en i
+ * h[x]  : coût depuis x, un jeton commence en x (clef, chaînage #01, ou fin si x==n)
+ * hF[x] : idem, mais le jeton est lu par la copie du test placée après une clef « + 1 littéral »
+ *         (une clef distante ou un chaînage y coûte flagExtra NOPs de plus)
+ * gS/gL : meilleure clef proche / distante en x
+ * retourne le nombre de tours, -1 si mémoire insuffisante */
+static int lzt4_parse(int n,const int *sLen,const int *sOff,const int *lLen,const int *lOff,lzt4Round *r,lzt4_i64 W)
+{
+        lzt4_i64 *f=MemMalloc((n+1)*sizeof(lzt4_i64)),*h=MemMalloc((n+1)*sizeof(lzt4_i64)),*hF=MemMalloc((n+1)*sizeof(lzt4_i64));
+        lzt4_i64 *gS=MemMalloc((n+1)*sizeof(lzt4_i64)),*gL=MemMalloc((n+1)*sizeof(lzt4_i64));
+        int *fJ=MemMalloc((n+1)*sizeof(int)),*hT=MemMalloc((n+1)*sizeof(int)),*hFT=MemMalloc((n+1)*sizeof(int)); /* 0 proche, 1 distante, 2 chaînage, 3 fin */
+        int *gSLen=MemMalloc((n+1)*sizeof(int)),*gSFlag=MemMalloc((n+1)*sizeof(int)),*gLLen=MemMalloc((n+1)*sizeof(int));
+        int i,j,L,nr=0,x,pos,afterFlag;
+        const lzt4_i64 S=LZT4_NOPSCALE;
+        if (!f || !h || !hF || !gS || !gL || !fJ || !hT || !hFT || !gSLen || !gSFlag || !gLLen) { nr=-1; goto done; }
+        f[n]=LZT4_INF; h[n]=hF[n]=W; hT[n]=hFT[n]=3;
+        for (i=n-1;i>=0;i--) {
+                lzt4_i64 best=LZT4_INF,c,cont;
+                gS[i]=gL[i]=LZT4_INF; gSLen[i]=gLLen[i]=0; gSFlag[i]=0;
+                for (L=LZT4_SHORT_MIN;L<=sLen[i];L++) {
+                        c=2*W+lzt4_shortNops(L)*S+f[i+L];
+                        if (f[i+L]<LZT4_INF && c<gS[i]) { gS[i]=c; gSLen[i]=L; gSFlag[i]=0; }
+                        if (i+L<n) {
+                                c=3*W+lzt4_flagNops(L)*S+hF[i+L+1];
+                                if (c<gS[i]) { gS[i]=c; gSLen[i]=L; gSFlag[i]=1; }
+                        }
+                }
+                for (L=LZT4_LONG_MIN;L<=lLen[i];L++) if (f[i+L]<LZT4_INF) {
+                        c=3*W+lzt4_longNops(L)*S+f[i+L];
+                        if (c<gL[i]) { gL[i]=c; gLLen[i]=L; }
+                }
+                fJ[i]=-1;
+                for (j=i+1;j<=n && j-i<=LZT4_LIT_MAX;j++) {
+                        c=(lzt4_i64)(1+j-i)*W+lzt4_litNops(j-i)*S+h[j];
+                        if (c<best) { best=c; fJ[i]=j; }
+                }
+                f[i]=best;
+                cont=(f[i]<LZT4_INF)?W+lzt4_contNops*S+f[i]:LZT4_INF;
+                h[i]=gS[i]; hT[i]=0;
+                if (gL[i]<h[i]) { h[i]=gL[i]; hT[i]=1; }
+                if (cont<h[i]) { h[i]=cont; hT[i]=2; }
+                hF[i]=gS[i]; hFT[i]=0;
+                if (gL[i]<LZT4_INF && gL[i]+lzt4_flagExtra*S<hF[i]) { hF[i]=gL[i]+lzt4_flagExtra*S; hFT[i]=1; }
+                if (cont<LZT4_INF && cont+lzt4_flagExtra*S<hF[i]) { hF[i]=cont+lzt4_flagExtra*S; hFT[i]=2; }
+        }
+        /* reconstruction */
+        pos=0; x=-1; afterFlag=0;
+        while (1) {
+                int t;
+                if (x<0) { j=fJ[pos]; r[nr].litLen=j-pos; x=j; }   /* littérale puis jeton en x */
+                else r[nr].litLen=0;                               /* jeton direct (après clef + 1 littéral) */
+                r[nr].flag=0;
+                t=afterFlag?hFT[x]:hT[x];
+                afterFlag=0;
+                if (t==3) { r[nr].mLen=0; nr++; break; }
+                if (t==2) { r[nr].mLen=-1; nr++; pos=x; x=-1; continue; }
+                if (t==1) { r[nr].mLen=gLLen[x]; r[nr].isLong=1; r[nr].mOff=lOff[x]; nr++; pos=x+gLLen[x]; x=-1; continue; }
+                r[nr].mLen=gSLen[x]; r[nr].isLong=0; r[nr].mOff=sOff[x];
+                if (gSFlag[x]) { r[nr].flag=1; nr++; x=x+gSLen[x]+1; afterFlag=1; continue; }
+                nr++; pos=x+gSLen[x]; x=-1;
+        }
+done:
+        MemFree(f); MemFree(h); MemFree(hF); MemFree(gS); MemFree(gL); MemFree(fJ); MemFree(hT); MemFree(hFT); MemFree(gSLen); MemFree(gSFlag); MemFree(gLLen);
+        return nr;
+}
+
+/* écriture du flux et somme des NOPs du modèle ; retourne sa taille, -1 si le parsing est incohérent */
+static int lzt4_emit(const unsigned char *src,const lzt4Round *r,int nr,unsigned char *dst,lzt4_i64 *nops)
+{
+        int o=0,pos=0,i;
+        *nops=lzt4_fixedNops;
+        for (i=0;i<nr;i++) {
+                int len=r[i].litLen;
+                int direct=(i>0 && r[i-1].flag); /* jeton directement après une clef « + 1 littéral » */
+                if (direct ? len!=0 : (len<1 || len>LZT4_LIT_MAX)) return -1;
+                if (!direct) {
+                        dst[o++]=len;
+                        memcpy(dst+o,src+pos,len); o+=len; pos+=len;
+                        *nops+=lzt4_litNops(len);
+                }
+                if (direct && (r[i].mLen<=0 || r[i].isLong)) *nops+=lzt4_flagExtra; /* jp .longOffset */
+                if (r[i].mLen==-1) { dst[o++]=1; *nops+=lzt4_contNops; continue; }
+                if (!r[i].mLen) { dst[o++]=0; break; }
+                if (r[i].isLong) {
+                        int v=(-r[i].mOff)&0xFFFF;
+                        dst[o++]=r[i].mLen; dst[o++]=v&0xFF; dst[o++]=v>>8;
+                        *nops+=lzt4_longNops(r[i].mLen);
+                } else {
+                        dst[o++]=(-r[i].mOff)&0xFF;
+                        dst[o++]=(r[i].mLen<<1)|r[i].flag;
+                        if (r[i].flag) { dst[o++]=src[pos+r[i].mLen]; pos++; *nops+=lzt4_flagNops(r[i].mLen); } /* octet littéral sans entête */
+                        else *nops+=lzt4_shortNops(r[i].mLen);
+                }
+                pos+=r[i].mLen;
+        }
+        return o;
+}
+
+/* décompression de référence, mêmes règles que le Z80 (BC=0 => 65536) ; -1 si flux invalide */
+static int lzt4_decrunch(const unsigned char *src,int n,unsigned char *dst,int dstMax)
+{
+        int i=0,o=0,direct=0;
+#define LZT4_NEED(k) if (i+(k)>n) return -1
+        while (1) {
+                int len,a,off,flag=0;
+                if (!direct) {
+                        LZT4_NEED(1);
+                        len=src[i++];
+                        if (!len) len=65536;
+                        LZT4_NEED(len); if (o+len>dstMax) return -1;
+                        memcpy(dst+o,src+i,len); i+=len; o+=len;
+                }
+                direct=0;
+                LZT4_NEED(1); a=src[i++];
+                if (a&0x80) {
+                        LZT4_NEED(1); len=src[i++];
+                        flag=len&1; len>>=1;
+                        off=a-256;
+                        if (len<3) len+=65536; /* ldi:ldi:ldir */
+                } else {
+                        if (!a) return o;      /* fin */
+                        if (a<5) continue;     /* littérale chaînée */
+                        LZT4_NEED(2); off=src[i]|(src[i+1]<<8); i+=2;
+                        off-=65536;
+                        len=a;
+                }
+                if (o+off<0 || o+len>dstMax) return -1;
+                while (len--) { dst[o]=dst[o+off]; o++; }
+                if (flag) { LZT4_NEED(1); if (o>=dstMax) return -1; dst[o++]=src[i++]; direct=1; }
+        }
+#undef LZT4_NEED
+}
+
+unsigned char *lzt4_crunch(unsigned char *inputdata,int inputlen,int *outputlen)
+{
+        return lzt4_crunch_w(inputdata,inputlen,outputlen,LZT4_W_SIZE,NULL);
+}
+unsigned char *lzt4_crunch_w(unsigned char *inputdata,int inputlen,int *outputlen,double w,int *nopDecrunch)
+{
+        int n=inputlen,nr,o=-1;
+        lzt4_i64 nops=0;
+        int *sLen=NULL,*sOff=NULL,*lLen=NULL,*lOff=NULL;
+        lzt4Round *r=NULL;
+        unsigned char *dst=NULL,*chk=NULL;
+        if (outputlen) *outputlen=0;
+        if (nopDecrunch) *nopDecrunch=0;
+        if (!inputdata || n<1 || !outputlen || !(w>=0) || w>LZT4_W_SIZE) return NULL;
+        sLen=MemMalloc(n*sizeof(int)); sOff=MemMalloc(n*sizeof(int));
+        lLen=MemMalloc(n*sizeof(int)); lOff=MemMalloc(n*sizeof(int));
+        r=MemMalloc((n+1)*sizeof(lzt4Round));
+        dst=MemMalloc(n*2+16);        /* pire cas : 1 octet d'entête par 255 octets de littérale */
+        chk=MemMalloc(n+16);
+        if (!sLen || !sOff || !lLen || !lOff || !r || !dst || !chk) goto fail;
+        if (lzt4_findMatches(inputdata,n,sLen,sOff,lLen,lOff)) goto fail;
+        nr=lzt4_parse(n,sLen,sOff,lLen,lOff,r,(lzt4_i64)(w*LZT4_NOPSCALE+0.5));
+        if (nr<0) goto fail;
+        o=lzt4_emit(inputdata,r,nr,dst,&nops);
+        if (o<0) goto fail;
+        if (lzt4_decrunch(dst,o,chk,n+16)!=n || memcmp(chk,inputdata,n)) goto fail;
+        MemFree(sLen); MemFree(sOff); MemFree(lLen); MemFree(lOff); MemFree(r); MemFree(chk);
+        *outputlen=o;
+        if (nopDecrunch) *nopDecrunch=(int)nops;
+        { unsigned char *shrunk=realloc(dst,o); return shrunk?shrunk:dst; }
+fail:
+        MemFree(sLen); MemFree(sOff); MemFree(lLen); MemFree(lOff); MemFree(r); MemFree(chk); MemFree(dst);
+        return NULL;
+}
 
 /******************************************************
 LZ48 v005 / LZ49 v002
