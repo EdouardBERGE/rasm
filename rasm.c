@@ -7180,13 +7180,17 @@ printf("page=%d | ptr=%X ibank=%d\n",page,curlabel->ptr,curlabel->ibank);
 													case 0:
 														if (ae->forcesnapshot && curlabel->ibank>260) {
 															int isr;
-															for (isr=0;isr<256;isr++) {
+															for (isr=0;isr<257;isr++) {
 																if (ae->rombank[isr]==curlabel->ibank) {
 																	curval=isr;
 																	break;
 																}
 															}
-															if (isr==256) {
+															if (isr>=256) {
+																curval=0;
+																if (isr==256)
+																MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] cannot use BANK - label [%s] is in LOWER ROM!\n",TradExpression(zeexpression),ae->computectx->varbuffer);
+																else
 																MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] cannot use BANK - label [%s] is in a temporary space!\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 															}
 														} else {
@@ -7241,13 +7245,16 @@ printf("page=%d | ptr=%X ibank=%d\n",page,curlabel->ptr,curlabel->ibank);
 															case 0:
 																if (ae->forcesnapshot && curlabel->ibank>260) {
 																	int isr;
-																	for (isr=0;isr<256;isr++) {
+																	for (isr=0;isr<=256;isr++) {
 																		if (ae->rombank[isr]==curlabel->ibank) {
 																			curval=isr;
 																			break;
 																		}
 																	}
-																	if (isr==256) {
+																	if (isr>=256) {
+																		curval=0;
+																		if (isr==256)
+																	MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] cannot use BANK - label [%s] is in LOWER ROM!\n",TradExpression(zeexpression),ae->computectx->varbuffer); else
 																		MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] cannot use BANK - label [%s] is in a temporary space!\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 																	}
 																} else {
@@ -7296,13 +7303,16 @@ printf("stage 2 | page=%d | ptr=%X ibank=%d\n",page,curlabel->ptr,curlabel->iban
 													// patch to get real ROM number + error message
 													if (ae->forcesnapshot && curlabel->ibank>260) {
 														int isr;
-														for (isr=0;isr<256;isr++) {
+														for (isr=0;isr<257;isr++) {
 															if (ae->rombank[isr]==curlabel->ibank) {
 																curval=isr;
 																break;
 															}
 														}
-														if (isr==256) {
+														if (isr>=256) {
+															curval=0;
+															if (isr==256)
+																MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] cannot use BANK - label [%s] is in LOWER ROM!\n",TradExpression(zeexpression),ae->computectx->varbuffer); else
 															MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] cannot use BANK - label [%s] is in a temporary space!\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 														}
 													} else {
