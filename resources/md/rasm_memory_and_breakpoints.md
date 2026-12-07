@@ -221,6 +221,8 @@ ROMBANK lower ; compiler pour la ROM basse
 
 À tout moment, vous pouvez préfixer un label avec le tag {BANK} qui vous renverra le numéro de ROM, pratique pour faire des bascules génériques.
 
+Note : Le préfixe ne s'applique pas sur un label situé dans la lower (rom basse).
+
 ```
 BANK 0
 ld a,{bank}hello ; LD A,1 car le label hello est en BANK 1
