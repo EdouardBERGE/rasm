@@ -26594,7 +26594,11 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 			} else if (ae->forcesnapshot) {
 				
 				if (ae->forcezx) {
-					unsigned char zxsnapheader[0x1A]={0};
+					unsigned char zxsnapheader[27]={0};
+					int f025=0,f123=0,b0=0;
+					int zibank[3]={0};
+					int zoffset[3]={0};
+					int zendoffset[3]={0};
 
 					if (ae->snapshot_name) {
 						sprintf(TMP_filename,"%s",ae->snapshot_name);
@@ -26602,10 +26606,43 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 						sprintf(TMP_filename,"%s.sna",ae->outputfilename);
 					}
 					FileRemoveIfExists(TMP_filename);
-				
-					if (!ae->mem[0]) {ae->mem[0]=MemMalloc(65536);memset(ae->mem[0],0,65536);}
-					if (!ae->mem[2]) {ae->mem[2]=MemMalloc(65536);memset(ae->mem[2],0,65536);}
-					if (!ae->mem[5]) {ae->mem[5]=MemMalloc(65536);memset(ae->mem[5],0,65536);}
+					rasm_printf(ae,KIO"Write 48K ZX snapshot file %s\n",TMP_filename);
+
+					if (!ae->bankset[0]) {
+						// alloc and init non alloced bank
+						if (!ae->mem[1]) {ae->mem[1]=MemMalloc(65536);memset(ae->mem[1],0,65536);}
+						if (!ae->mem[2]) {ae->mem[2]=MemMalloc(65536);memset(ae->mem[2],0,65536);}
+						if (!ae->mem[3]) {ae->mem[3]=MemMalloc(65536);memset(ae->mem[3],0,65536);}
+
+						zibank[0]=1;
+						zibank[1]=2;
+						zibank[2]=3;
+						for (i=0;i<3;i++) {
+							offset=65536;
+							endoffset=0;
+							for (j=0;j<ae->io;j++) {
+								if (ae->orgzone[j].protect) continue; /* protected zones exclusion */
+								if (ae->orgzone[j].ibank==zibank[i] && ae->orgzone[j].memstart!=ae->orgzone[j].memend) {
+									if (ae->orgzone[j].memstart<offset) {offset=ae->orgzone[j].memstart;idstart=j;} if (ae->orgzone[j].memend>endoffset) {endoffset=ae->orgzone[j].memend;idend=j;}
+								}
+							}
+							if (endoffset-offset<0) {offset=0;endoffset=0;};
+							zoffset[i]=offset;
+							zendoffset[i]=endoffset;
+							rasm_printf(ae,KVERBOSE"WriteSNA ZXRAM %2d of %5d byte%s start at #%04X\n",zibank[i],endoffset-offset,endoffset-offset>1?"s":" ",offset);
+							if (endoffset-offset>16384) {
+								rasm_printf(ae,KERROR"\nZXBANK is too big!!! (%d byte%s too large)\n"KVERBOSE,endoffset-offset-16384,endoffset-offset-16384>1?"s":"");
+								if (!ae->flux || ae->autotest) {
+									FileWriteBinaryClose(TMP_filename);
+									FileRemoveIfExists(TMP_filename);
+									FreeAssenv(ae);
+									exit(ABORT_ERROR);
+								} //@@TODO renvoyer erreur quand meme?
+								offset=0;
+								endoffset=16384;
+							}
+						}
+					}
 
 					/* do we have a bankset? */
 					/* zx bootstrap */
@@ -26613,12 +26650,30 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 					zxsnapheader[0x17]=ae->zxsnapshot.stack&0xFF;
 					zxsnapheader[0x18]=(ae->zxsnapshot.stack>>8)&0xFF;
 					zxsnapheader[0x19]=1;  /* IM 1 */
+					zxsnapheader[0x1A]=2;  /* border color */
 					
-					//ae->zxsnapshot.stack&=0xFFFF;
-					ae->mem[0][ae->zxsnapshot.stack]=ae->zxsnapshot.run&0xFF;
-					ae->mem[0][ae->zxsnapshot.stack+1]=(ae->zxsnapshot.run>>8)&0xFF;
-					
-					rasm_printf(ae,KIO"Write 48K ZX snapshot file %s\n",TMP_filename);
+					ae->zxsnapshot.stack&=0xFFFF;
+					if (ae->bankset[0]) {
+						ae->mem[0][ae->zxsnapshot.stack]=ae->zxsnapshot.run&0xFF;
+						ae->mem[0][(ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
+					} else {
+						if (ae->zxsnapshot.stack>=0x4000 && ae->zxsnapshot.stack<0x8000) {
+							ae->mem[1][(zoffset[0]-16384+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
+							ae->mem[1][(zoffset[0]-16384+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
+							if (zendoffset[0]==zoffset[0] && zoffset[0]==0) zendoffset[0]=16384;
+						} else if (ae->zxsnapshot.stack>=0x8000 && ae->zxsnapshot.stack<0xC000) {
+							ae->mem[2][(zoffset[1]-32768+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
+							ae->mem[2][(zoffset[1]-32768+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
+							if (zendoffset[1]==zoffset[1] && zoffset[1]==0) zendoffset[1]=16384;
+						} else if (ae->zxsnapshot.stack>=0xC000 && ae->zxsnapshot.stack<0xFFFF) {
+							ae->mem[3][(zoffset[2]-49152+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
+							ae->mem[3][(zoffset[2]-49152+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
+							if (zendoffset[2]==zoffset[2] && zoffset[2]==0) zendoffset[2]=16384;
+						} else {
+							rasm_printf(ae,KERROR"Invalid Stack, expect trouble\n"KVERBOSE);
+						}
+					}
+					if (ae->bankset[0]) rasm_printf(ae,KIO"BANKSET used, stack=#%04X run=#%04X\n",ae->zxsnapshot.stack,ae->zxsnapshot.run);
 					
 					/* header */
 					FileWriteBinary(TMP_filename,(char *)&zxsnapheader,27);
@@ -26626,9 +26681,21 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 					if (ae->bankset[0]) {
 						FileWriteBinary(TMP_filename,(char *)ae->mem[0]+16384,16384*3);
 					} else {
-						FileWriteBinary(TMP_filename,(char *)ae->mem[5],16384);
-						FileWriteBinary(TMP_filename,(char *)ae->mem[2],16384);
-						FileWriteBinary(TMP_filename,(char *)ae->mem[0],16384);
+						if (zoffset[0]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[1]+zoffset[0],16384);
+						else {
+							FileWriteBinary(TMP_filename,(char *)ae->mem[1]+zoffset[0],65536-zoffset[0]);
+							FileWriteBinary(TMP_filename,(char *)ae->mem[1],16384-(65536-zoffset[0]));
+						}
+						if (zoffset[1]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[2]+zoffset[1],16384);
+						else {
+							FileWriteBinary(TMP_filename,(char *)ae->mem[2]+zoffset[1],65536-zoffset[1]);
+							FileWriteBinary(TMP_filename,(char *)ae->mem[2],16384-(65536-zoffset[1]));
+						}
+						if (zoffset[2]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[3]+zoffset[2],16384);
+						else {
+							FileWriteBinary(TMP_filename,(char *)ae->mem[3]+zoffset[2],65536-zoffset[2]);
+							FileWriteBinary(TMP_filename,(char *)ae->mem[3],16384-(65536-zoffset[2]));
+						}
 					}
 					FileWriteBinaryClose(TMP_filename);
 				} else {
@@ -31872,6 +31939,8 @@ struct s_autotest_keyword autotest_keyword[]={
 	{" or (iy-129)",1}, {" cp (iy+128)",1}, {" cp (iy-129)",1}, {"and (iy+128)",1}, {"and (iy-129)",1}, {"set 0,(iy+128),d",1},
 	{"set 0,(iy-129),b",1}, {"res 0,(iy+128),e",1}, {"res 0,(iy-129),c",1}, {"set 0,(iy+128)",1}, {"set 0,(iy-129)",1},
 	{"res 0,(iy+128)",1}, {"res 0,(iy-129)",1}, {"bit 0,(iy+128)",1}, {"bit 0,(iy-129)",1},
+	// wrong report but test has a real value
+	{"hsx equ -5: repeat 2,x: hsy=-hsx+x: hsy=((-hsx)&3)+x: rend: defw hsy",0},
 	// wrong ELSE
 	{"if 0 : nop : else : nop : else : nop : endif",1},
 	{"if 0 : nop : else : nop : elseif 0 : nop : endif",1},
