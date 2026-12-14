@@ -51,14 +51,20 @@ options :
 
 ## BUILDZX
 
-Bascule RASM en mode snapshot mémoire pour le ZX, les banques accessibles vont de 0 à 7
+Bascule RASM en mode snapshot mémoire pour le ZX, les banques accessibles par 16K vont de 1 à 3 mais j'encourage l'utilisation de BANKSET 0 pour un adressage linéaire du Spectrum
 
-Vous devez utiliser la directive RUN avec deux paramètres pour spécifier l'adresse de départ et l'emplacement de la pile!
+Vous devez utiliser la directive RUN avec deux paramètres pour spécifier l'adresse de départ et l'emplacement de la pile! (Pile sur une adresse paire)
 
 ```
 BUILDZX
-BANK 0
-RUN #8000,#4000 ; entry-point #8000, stack location #4000
+BANKSET 0
+org #8000
+run $,#FFFE
+
+ld hl,#5800
+ld b,7 : ld a,#47
+attr ld (hl),a : inc hl : djnz attr
+jr $
 ```
 
 ## BUILDROM concat
