@@ -26,7 +26,7 @@ There is a cool French and English documentation, you should read it ;)
 - floppy HFE engine to manage ANY particular format
 - CPC/ZX TAPE output
 - CPC/ZX Binaries with or without AMSDOS/HOBETA header
-- ZX snapshots
+- easy ZX snapshots for 48K and 128K model. Use the legendary linear BANKSET for easy output.
 - you can initialize memory with a snapshot or a cartridge (usefull to patch memory)
 
 ## Debug output

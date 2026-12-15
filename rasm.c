@@ -458,6 +458,7 @@ enum e_expression {
 	E_EXPRESSION_RUN,    /* delayed RUN value */
 	E_EXPRESSION_ZXRUN,  /* delayed RUN value for ZX snapshot */
 	E_EXPRESSION_ZXSTACK,/* delayed STACK value for ZX snapshot */
+	E_EXPRESSION_ZXPAGE, /* delayed PAGING value for ZX 128K snapshot */
 	E_EXPRESSION_BRS     /* delayed shifting for BIT, RES, SET */
 };
 
@@ -987,9 +988,9 @@ struct s_snapshot_symbol {
 
 
 struct s_zxsnapshot {
-	
 	unsigned int run;
 	unsigned int stack;
+	unsigned int paging;
 };
 
 struct s_snapshot {
@@ -1237,6 +1238,7 @@ struct s_assenv {
 	int nbbank,maxbank;
 	int *memsize;
 	int nbmemsize,maxmemsize;
+	int zxsnap;
 	int forcetape,forcezx,forcecpr,forceROM,forceROMconcat,bankmode,snacpr;
 	int amsdos,forcesnapshot,packedbank,extendedCPR,xpr,cprinfo,cprinfo_export;
 	int lastbank,activebank; // current used bank where data/code has to be written | used with outputadr (see ORG tracking)
@@ -9610,7 +9612,8 @@ void PushExpression(struct s_assenv *ae,const int iw,const enum e_expression zet
 			case E_EXPRESSION_IM:  curexp.ptr=ae->codeadr;ae->outputadr++;ae->codeadr+=2;ae->external_mapping_size=0;break;
 			case E_EXPRESSION_RUN:
 			case E_EXPRESSION_ZXRUN:
-			case E_EXPRESSION_ZXSTACK:ae->external_mapping_size=0;break;
+			case E_EXPRESSION_ZXSTACK:
+			case E_EXPRESSION_ZXPAGE: ae->external_mapping_size=0;break;
 			case E_EXPRESSION_BRS:curexp.ptr=ae->codeadr;ae->external_mapping_size=0;break; // minimum syndical
 			default:break;
 		}
@@ -9680,6 +9683,7 @@ void PushExpression(struct s_assenv *ae,const int iw,const enum e_expression zet
 			case E_EXPRESSION_RUN:break;
 			case E_EXPRESSION_ZXRUN:break;
 			case E_EXPRESSION_ZXSTACK:break;
+			case E_EXPRESSION_ZXPAGE:break;
 			case E_EXPRESSION_BRS:break;
 		}
 		if (ae->outputadr>ae->maxptr) {
@@ -10670,6 +10674,14 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 					}
 				}
 				ae->zxsnapshot.stack=r&0xFFFF;
+				break;
+			case E_EXPRESSION_ZXPAGE:
+				if (r<0 || r>7) {
+					if (!ae->nowarning) {
+						MakeError(ae,ae->expression[i].iw,GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,"ZX paging from 0 to 7 only\n");
+					}
+				}
+				ae->zxsnapshot.paging=r&0x7;
 				break;
 			case E_EXPRESSION_BRS:
 				if (r>=0 && r<8) {
@@ -18510,8 +18522,14 @@ void __BUILDOBJ(struct s_assenv *ae) {
 	}
 }
 void __BUILDZX(struct s_assenv *ae) {
-	if (!ae->wl[ae->idx].t) {
-		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"BUILDZX does not need a parameter\n");
+	ae->zxsnap=0;
+	while (!ae->wl[ae->idx].t) {
+		if (strcmp(ae->wl[ae->idx+1].w,"48K")==0) { ae->zxsnap=0; /* legacy */ } else
+		if (strcmp(ae->wl[ae->idx+1].w,"128K")==0) { ae->zxsnap|=1; /* 128K */ } else
+		if (strcmp(ae->wl[ae->idx+1].w,"LINEAR")==0) { ae->zxsnap|=2; /* 128K with banksets */ } else {
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"BUILDZX unknown parameter\n");
+		}
+		ae->idx++;
 	}
 	if (!ae->forcesnapshot && !ae->forcetape && !ae->forcecpr && !ae->forceROM) {
 		ae->forcesnapshot=1;
@@ -20516,8 +20534,12 @@ void __RUN(struct s_assenv *ae) {
 			if (!ae->wl[ae->idx].t) {
 				PushExpression(ae,ae->idx+1,E_EXPRESSION_ZXSTACK); // delayed STACK value
 				ae->idx++;
-			} else {
-				MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"usage is RUN <address>,<stack> (ZX mode, you must set address+stack)\n");
+				if (!ae->wl[ae->idx].t) {
+					PushExpression(ae,ae->idx+1,E_EXPRESSION_ZXPAGE); // delayed PAGING value
+					ae->idx++;
+				} else {
+					MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"usage is RUN <address>,<stack>[,<paging>] (ZX mode, you must set address+stack)\n");
+				}
 			}
 		} else {
 			PushExpression(ae,ae->idx+1,E_EXPRESSION_RUN); // delayed RUN value
@@ -26593,12 +26615,13 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 			*********************************************/
 			} else if (ae->forcesnapshot) {
 				
-				if (ae->forcezx) {
+				if (ae->forcezx) { // ZX
 					unsigned char zxsnapheader[27]={0};
 					int f025=0,f123=0,b0=0;
-					int zibank[3]={0};
+					int zibank[8]={0};
 					int zoffset[3]={0};
 					int zendoffset[3]={0};
+					int zxerr=0;
 
 					if (ae->snapshot_name) {
 						sprintf(TMP_filename,"%s",ae->snapshot_name);
@@ -26606,18 +26629,60 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 						sprintf(TMP_filename,"%s.sna",ae->outputfilename);
 					}
 					FileRemoveIfExists(TMP_filename);
-					rasm_printf(ae,KIO"Write 48K ZX snapshot file %s\n",TMP_filename);
+					switch (ae->zxsnap) {
+						default:ae->zxsnap=0;
+						case 0:rasm_printf(ae,KIO"Write 48K ZX snapshot file %s\n",TMP_filename);break;
+						case 1:rasm_printf(ae,KIO"Write 128K ZX snapshot file from 16K bank : %s\n",TMP_filename);
+							if (ae->bankset[0] || ae->bankset[1]) {
+								MakeError(ae,0,"(writeCore)",0,"When using legacy 128K option with ZX SNAPSHOT, do not use BANKSET but legacy BANK (see doc)\n");
+								zxerr=1;
+							}
+							break;
+						case 2:
+						case 3:rasm_printf(ae,KIO"Write 128K ZX snapshot file from 64K bankset : %s\n",TMP_filename);
+							if (!ae->bankset[0]) MakeError(ae,0,"(writeCore)",0,"When using LINEAR option with ZX SNAPSHOT, use BANKSET directive (see doc)\n");
+							if (!ae->bankset[1]) {
+								zxerr=1;
+								if (ae->mem[4]) MakeError(ae,0,"(writeCore)",0,"When using LINEAR option with ZX SNAPSHOT, use BANKSET 1 directive for extended memory (see doc)\n"); else
+								if (ae->mem[6]) MakeError(ae,0,"(writeCore)",0,"When using LINEAR option with ZX SNAPSHOT, use BANKSET 1 directive for extended memory (see doc)\n"); else
+								if (ae->mem[7]) MakeError(ae,0,"(writeCore)",0,"When using LINEAR option with ZX SNAPSHOT, use BANKSET 1 directive for extended memory (see doc)\n"); else
+								{
+									rasm_printf(ae,KWARNING"Warning: No extended BANKSET found, using empty RAM\n");
+									if (ae->erronwarn) MaxError(ae);
+									zxerr=0;
+								}
+							}
+							break;
+					}
+
+					// alloc and init non alloced bank
+					if (!ae->mem[0]) {ae->mem[0]=MemMalloc(65536);memset(ae->mem[0],0,65536);}
+					if (!ae->mem[1]) {ae->mem[1]=MemMalloc(65536);memset(ae->mem[1],0,65536);}
+					if (!ae->mem[2]) {ae->mem[2]=MemMalloc(65536);memset(ae->mem[2],0,65536);}
+					if (!ae->mem[3]) {ae->mem[3]=MemMalloc(65536);memset(ae->mem[3],0,65536);}
+					if (!ae->mem[4]) {ae->mem[4]=MemMalloc(65536);memset(ae->mem[4],0,65536);}
+					if (!ae->mem[5]) {ae->mem[5]=MemMalloc(65536);memset(ae->mem[5],0,65536);}
+					if (!ae->mem[6]) {ae->mem[6]=MemMalloc(65536);memset(ae->mem[6],0,65536);}
+					if (!ae->mem[7]) {ae->mem[7]=MemMalloc(65536);memset(ae->mem[7],0,65536);}
 
 					if (!ae->bankset[0]) {
+						int zxmax=3;
 						// alloc and init non alloced bank
-						if (!ae->mem[1]) {ae->mem[1]=MemMalloc(65536);memset(ae->mem[1],0,65536);}
+						if (!ae->mem[5]) {ae->mem[5]=MemMalloc(65536);memset(ae->mem[5],0,65536);}
 						if (!ae->mem[2]) {ae->mem[2]=MemMalloc(65536);memset(ae->mem[2],0,65536);}
-						if (!ae->mem[3]) {ae->mem[3]=MemMalloc(65536);memset(ae->mem[3],0,65536);}
+						if (!ae->mem[0]) {ae->mem[0]=MemMalloc(65536);memset(ae->mem[0],0,65536);}
 
-						zibank[0]=1;
-						zibank[1]=2;
-						zibank[2]=3;
-						for (i=0;i<3;i++) {
+						if (!(ae->zxsnap&1)) {
+							zibank[0]=5;
+							zibank[1]=2;
+							zibank[2]=0;
+						} else {
+							zxmax=8;
+							for (i=0;i<zxmax;i++) {
+								zibank[i]=i;
+							}
+						}
+						for (i=0;i<zxmax;i++) {
 							offset=65536;
 							endoffset=0;
 							for (j=0;j<ae->io;j++) {
@@ -26629,7 +26694,7 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 							if (endoffset-offset<0) {offset=0;endoffset=0;};
 							zoffset[i]=offset;
 							zendoffset[i]=endoffset;
-							rasm_printf(ae,KVERBOSE"WriteSNA ZXRAM %2d of %5d byte%s start at #%04X\n",zibank[i],endoffset-offset,endoffset-offset>1?"s":" ",offset);
+							//rasm_printf(ae,KVERBOSE"WriteSNA ZXRAM %2d of %5d byte%s start at #%04X\n",zibank[i],endoffset-offset,endoffset-offset>1?"s":" ",offset);
 							if (endoffset-offset>16384) {
 								rasm_printf(ae,KERROR"\nZXBANK is too big!!! (%d byte%s too large)\n"KVERBOSE,endoffset-offset-16384,endoffset-offset-16384>1?"s":"");
 								if (!ae->flux || ae->autotest) {
@@ -26653,51 +26718,121 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 					zxsnapheader[0x1A]=2;  /* border color */
 					
 					ae->zxsnapshot.stack&=0xFFFF;
-					if (ae->bankset[0]) {
-						ae->mem[0][ae->zxsnapshot.stack]=ae->zxsnapshot.run&0xFF;
-						ae->mem[0][(ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
-					} else {
-						if (ae->zxsnapshot.stack>=0x4000 && ae->zxsnapshot.stack<0x8000) {
-							ae->mem[1][(zoffset[0]-16384+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
-							ae->mem[1][(zoffset[0]-16384+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
-							if (zendoffset[0]==zoffset[0] && zoffset[0]==0) zendoffset[0]=16384;
-						} else if (ae->zxsnapshot.stack>=0x8000 && ae->zxsnapshot.stack<0xC000) {
-							ae->mem[2][(zoffset[1]-32768+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
-							ae->mem[2][(zoffset[1]-32768+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
-							if (zendoffset[1]==zoffset[1] && zoffset[1]==0) zendoffset[1]=16384;
-						} else if (ae->zxsnapshot.stack>=0xC000 && ae->zxsnapshot.stack<0xFFFF) {
-							ae->mem[3][(zoffset[2]-49152+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
-							ae->mem[3][(zoffset[2]-49152+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
-							if (zendoffset[2]==zoffset[2] && zoffset[2]==0) zendoffset[2]=16384;
+					if (!(ae->zxsnap&1)) { // snap 48k store PC in memory
+						if (ae->bankset[0]) {
+							ae->mem[0][ae->zxsnapshot.stack]=ae->zxsnapshot.run&0xFF;
+							ae->mem[0][(ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
 						} else {
-							rasm_printf(ae,KERROR"Invalid Stack, expect trouble\n"KVERBOSE);
+							if (ae->zxsnapshot.stack>=0x4000 && ae->zxsnapshot.stack<0x8000) {
+								ae->mem[5][(zoffset[0]-16384+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
+								ae->mem[5][(zoffset[0]-16384+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
+								if (zendoffset[0]==zoffset[0] && zoffset[0]==0) zendoffset[0]=16384;
+							} else if (ae->zxsnapshot.stack>=0x8000 && ae->zxsnapshot.stack<0xC000) {
+								ae->mem[2][(zoffset[1]-32768+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
+								ae->mem[2][(zoffset[1]-32768+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
+								if (zendoffset[1]==zoffset[1] && zoffset[1]==0) zendoffset[1]=16384;
+							} else if (ae->zxsnapshot.stack>=0xC000 && ae->zxsnapshot.stack<0xFFFF) {
+								ae->mem[0][(zoffset[2]-49152+ae->zxsnapshot.stack)&0xFFFF]=ae->zxsnapshot.run&0xFF;
+								ae->mem[0][(zoffset[2]-49152+ae->zxsnapshot.stack+1)&0xFFFF]=(ae->zxsnapshot.run>>8)&0xFF;
+								if (zendoffset[2]==zoffset[2] && zoffset[2]==0) zendoffset[2]=16384;
+							} else {
+								MakeError(ae,0,"(writeCore)",0,"Invalid stack location\n"); zxerr=1;
+							}
 						}
 					}
-					if (ae->bankset[0]) rasm_printf(ae,KIO"BANKSET used, stack=#%04X run=#%04X\n",ae->zxsnapshot.stack,ae->zxsnapshot.run);
-					
+					if (zxerr) goto zxSnapshotEnd;
+
 					/* header */
 					FileWriteBinary(TMP_filename,(char *)&zxsnapheader,27);
 					/* data */
-					if (ae->bankset[0]) {
-						FileWriteBinary(TMP_filename,(char *)ae->mem[0]+16384,16384*3);
-					} else {
-						if (zoffset[0]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[1]+zoffset[0],16384);
-						else {
-							FileWriteBinary(TMP_filename,(char *)ae->mem[1]+zoffset[0],65536-zoffset[0]);
-							FileWriteBinary(TMP_filename,(char *)ae->mem[1],16384-(65536-zoffset[0]));
+					
+					if (!(ae->zxsnap&1)) { // 48K extended snapshot
+						if (ae->bankset[0]) {
+							rasm_printf(ae,KIO"BANKSET 0 used, stack=#%04X run=#%04X\n",ae->zxsnapshot.stack,ae->zxsnapshot.run);
+							FileWriteBinary(TMP_filename,(char *)ae->mem[0]+16384,16384*3);
+						} else {
+							rasm_printf(ae,KIO"BANK 5, 2 and 0 used, stack=#%04X run=#%04X\n",ae->zxsnapshot.stack,ae->zxsnapshot.run);
+							if (zoffset[0]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[5]+zoffset[0],16384);
+							else {
+								FileWriteBinary(TMP_filename,(char *)ae->mem[5]+zoffset[0],65536-zoffset[0]);
+								FileWriteBinary(TMP_filename,(char *)ae->mem[5],16384-(65536-zoffset[0]));
+							}
+							if (zoffset[1]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[2]+zoffset[1],16384);
+							else {
+								FileWriteBinary(TMP_filename,(char *)ae->mem[2]+zoffset[1],65536-zoffset[1]);
+								FileWriteBinary(TMP_filename,(char *)ae->mem[2],16384-(65536-zoffset[1]));
+							}
+							if (zoffset[2]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[0]+zoffset[2],16384);
+							else {
+								FileWriteBinary(TMP_filename,(char *)ae->mem[0]+zoffset[2],65536-zoffset[2]);
+								FileWriteBinary(TMP_filename,(char *)ae->mem[0],16384-(65536-zoffset[2]));
+							}
 						}
-						if (zoffset[1]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[2]+zoffset[1],16384);
-						else {
-							FileWriteBinary(TMP_filename,(char *)ae->mem[2]+zoffset[1],65536-zoffset[1]);
-							FileWriteBinary(TMP_filename,(char *)ae->mem[2],16384-(65536-zoffset[1]));
+					} else { // 128K extended snapshot
+					        #define TRDOS_MAPPED 0x4A4C5D57
+						unsigned char extendedHeader[4];
+						struct s_expr_dico *curdictr;
+						double w=0;
+						curdictr=SearchDico(ae,"TRDOS_MAPPED",TRDOS_MAPPED);
+						if (curdictr) {
+							w=curdictr->v;
+							if (w!=0) w=1;
 						}
-						if (zoffset[2]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[3]+zoffset[2],16384);
-						else {
-							FileWriteBinary(TMP_filename,(char *)ae->mem[3]+zoffset[2],65536-zoffset[2]);
-							FileWriteBinary(TMP_filename,(char *)ae->mem[3],16384-(65536-zoffset[2]));
+						extendedHeader[0]=ae->zxsnapshot.run&0xFF;
+						extendedHeader[1]=(ae->zxsnapshot.run>>8)&0xFF;
+						if (ae->zxsnap&2) extendedHeader[2]=0; else extendedHeader[2]=ae->zxsnapshot.paging; // 16K page connected 0-7 or LINEAR will force bank 0
+						extendedHeader[3]=(unsigned char)w; // TR-DOS mapped or not (default:NO)
+
+						// write legacy BANK
+						if (ae->bankset[0]) {
+							rasm_printf(ae,KIO"BANKSET 0 used from #4000 as BANK 5, 2 and 0 stack=#%04X run=#%04X\n",ae->zxsnapshot.stack,ae->zxsnapshot.run);
+							FileWriteBinary(TMP_filename,(char *)ae->mem[0]+16384,16384*3);
+						} else {
+							// write 5, 2, 0 16K bank
+							rasm_printf(ae,KIO"BANK 5, 2 and %d used, stack=#%04X run=#%04X\n",ae->zxsnapshot.paging,ae->zxsnapshot.stack,ae->zxsnapshot.run);
+							if (zoffset[5]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[5]+zoffset[5],16384);
+							else {
+								FileWriteBinary(TMP_filename,(char *)ae->mem[5]+zoffset[5],65536-zoffset[5]);
+								FileWriteBinary(TMP_filename,(char *)ae->mem[5],16384-(65536-zoffset[5]));
+							}
+							if (zoffset[2]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[2]+zoffset[2],16384);
+							else {
+								FileWriteBinary(TMP_filename,(char *)ae->mem[2]+zoffset[2],65536-zoffset[2]);
+								FileWriteBinary(TMP_filename,(char *)ae->mem[2],16384-(65536-zoffset[2]));
+							}
+							// we can use paging here!
+							if (zoffset[ae->zxsnapshot.paging]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[ae->zxsnapshot.paging]+zoffset[ae->zxsnapshot.paging],16384);
+							else {
+								FileWriteBinary(TMP_filename,(char *)ae->mem[ae->zxsnapshot.paging]+zoffset[ae->zxsnapshot.paging],65536-zoffset[ae->zxsnapshot.paging]);
+								FileWriteBinary(TMP_filename,(char *)ae->mem[ae->zxsnapshot.paging],16384-(65536-zoffset[ae->zxsnapshot.paging]));
+							}
+						}
+						// write extended header
+						FileWriteBinary(TMP_filename,(char *)extendedHeader,4);
+
+						if (ae->bankset[0]) {
+							rasm_printf(ae,KIO"BANKSET 0 #000-#3FFF used as extended BANK 1\n");
+							FileWriteBinary(TMP_filename,(char *)ae->mem[0],16384); // ce qui est en zéro est la BANK 1
+							rasm_printf(ae,KIO"BANKSET 1 #000-#FFFF used as extended BANK 3,4,6,7\n");
+							FileWriteBinary(TMP_filename,(char *)ae->mem[4],65536);
+						} else {
+							for (i=0;i<8;i++) {
+								if (i==5) continue;
+								if (i==2) continue;
+								if (i==ae->zxsnapshot.paging) continue; // is OK is paging value 5 or 2
+													//
+								if (zoffset[i]<=49152) FileWriteBinary(TMP_filename,(char *)ae->mem[i]+zoffset[i],16384);
+								else {
+									FileWriteBinary(TMP_filename,(char *)ae->mem[i]+zoffset[i],65536-zoffset[i]);
+									FileWriteBinary(TMP_filename,(char *)ae->mem[i],16384-(65536-zoffset[i]));
+								}
+								rasm_printf(ae,KIO"BANK %d added in extended pool from #%04X-#%04X\n",i,zoffset[i],zendoffset[i]-zoffset[i]);
+							}
 						}
 					}
 					FileWriteBinaryClose(TMP_filename);
+					zxSnapshotEnd:
+					if (ae->nberr) FileRemoveIfExists(TMP_filename);
 				} else {
 					unsigned char packed[65536]={0};
 					unsigned char *rlebank=NULL;
