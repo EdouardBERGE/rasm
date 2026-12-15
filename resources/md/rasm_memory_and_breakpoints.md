@@ -55,16 +55,58 @@ Bascule RASM en mode snapshot mémoire pour le ZX, les banques accessibles par 1
 
 Vous devez utiliser la directive RUN avec deux paramètres pour spécifier l'adresse de départ et l'emplacement de la pile! (Pile sur une adresse paire)
 
+### 48K snapshots
 ```
 BUILDZX
 BANKSET 0
-org #8000
-run $,#FFFE
+ORG #8000
+RUN #8000,#FFFE ; stack at the end (2 bytes overwritten by snapshot for PC)
+```
 
-ld hl,#5800
-ld b,7 : ld a,#47
-attr ld (hl),a : inc hl : djnz attr
-jr $
+You can use BANK 5, 2 and 0 if your prefer
+```
+buildzx
+
+bank 5
+org #4000 ; bank 5 : pixels en haut a gauche de l'ecran
+db 'Z'
+bank 0
+org #C000 ; bank 0
+db 'S'
+
+bank 2
+org #8000 ; bank 2
+defb 'X'
+run #8001,#BFFE
+; ...
+```
+
+
+### 128K snapshots may be defined 2 ways
+
+Linear assemby (usefull for the 48K portion)
+```
+BUILDZX 128K,LINEAR
+BANKSET 0
+; bank 1 from #0000 to #3FFF
+; bank 4 from #4000 to #7FFF
+ORG #8000 ; bank 2
+RUN #8000,#FFFE ; start/stack
+; bank 0 from #C000 to #FFFF
+
+BANKSET 1
+; bank 3 from #0000 to #3FFF
+; bank 4 from #4000 to #7FFF
+; bank 6 from #8000 to #BFFF
+; bank 7 from #C000 to #FFFF
+```
+
+Legacy banked mode if you like headaches and be constraint to 16K everywhere
+```
+BUILDZX 128K
+BANK 2
+ORG #8000 ; in fact you can ORG anywhere the lower ORG will be placed at the beginning of the outputed BANK
+RUN #8000,#FFFE,1 ; start/stack/paging
 ```
 
 ## BUILDROM concat
