@@ -20537,9 +20537,9 @@ void __RUN(struct s_assenv *ae) {
 				if (!ae->wl[ae->idx].t) {
 					PushExpression(ae,ae->idx+1,E_EXPRESSION_ZXPAGE); // delayed PAGING value
 					ae->idx++;
-				} else {
-					MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"usage is RUN <address>,<stack>[,<paging>] (ZX mode, you must set address+stack)\n");
 				}
+			} else {
+				MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"usage is RUN <address>,<stack>[,<paging>] (ZX mode, you must set address+stack)\n");
 			}
 		} else {
 			PushExpression(ae,ae->idx+1,E_EXPRESSION_RUN); // delayed RUN value
