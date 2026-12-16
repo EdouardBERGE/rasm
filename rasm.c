@@ -18524,9 +18524,30 @@ void __BUILDOBJ(struct s_assenv *ae) {
 void __BUILDZX(struct s_assenv *ae) {
 	ae->zxsnap=0;
 	while (!ae->wl[ae->idx].t) {
+		if (strcmp(ae->wl[ae->idx+1].w,"FORCE")==0) ae->autotest=1; else
 		if (strcmp(ae->wl[ae->idx+1].w,"48K")==0) { ae->zxsnap=0; /* legacy */ } else
 		if (strcmp(ae->wl[ae->idx+1].w,"128K")==0) { ae->zxsnap|=1; /* 128K */ } else
-		if (strcmp(ae->wl[ae->idx+1].w,"LINEAR")==0) { ae->zxsnap|=2; /* 128K with banksets */ } else {
+		if (strcmp(ae->wl[ae->idx+1].w,"LINEAR")==0) { ae->zxsnap|=2; /* 128K with banksets */ } else
+		if (StringIsQuote(ae->wl[ae->idx+1].w)) {
+			int validExt=0;
+			int idx;
+			ae->snapshot_name=ae->wl[ae->idx+1].w+1;
+			ae->snapshot_name[strlen(ae->snapshot_name)-1]=0;
+
+			if (strlen(ae->snapshot_name)>4) {
+				idx=strlen(ae->snapshot_name)-4;
+				if (ae->snapshot_name[idx]=='.' && toupper(ae->snapshot_name[idx+1])=='S'
+						&& toupper(ae->snapshot_name[idx+2])=='N' && toupper(ae->snapshot_name[idx+3])=='A') {
+					validExt=1;
+				}
+			}
+			if (!validExt) {
+				if (!ae->nowarning) {
+					rasm_printf(ae,KWARNING"[%s:%d] Warning: snapshot filename does not end with .sna extension\n",GetCurrentFile(ae),ae->wl[ae->idx].l);
+					if (ae->erronwarn) MaxError(ae);
+				}
+			}
+		} else {
 			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"BUILDZX unknown parameter\n");
 		}
 		ae->idx++;
@@ -31649,6 +31670,14 @@ struct s_autotest_keyword autotest_keyword[]={
 	{"buildzx 128K : bankset 0 : org #8000 : ldir : run #8000,#BFFE",1}, // pas de bankset en legacy 128K
 	{"buildzx 128K,LINEAR : bank 2 : ldir : run #8000,#BFFE",1}, // pas de bank en linear
 	{"buildzx 128K,LINEAR : bankset 0 : org #8000 : ldir : run #8000,#BFFE",0},
+	{"buildzx 'rasmoutputzx.sna',force : bank 2 : ldir : run #8000,#BFFE",0},
+	{"buildzx 'rasmoutputzx.sna',force : bankset 0 : org #8000 : ldir : run #8000,#BFFE",0},
+	{"buildzx 'rasmoutputzx.sna',force,48K : bank 2 : ldir : run #8000,#BFFE",0},
+	{"buildzx 'rasmoutputzx.sna',force,48K : bankset 0 : org #8000 : ldir : run #8000,#BFFE",0},
+	{"buildzx 'rasmoutputzx.sna',force,128K : bank 2 : ldir : run #8000,#BFFE",0},
+	{"buildzx 'rasmoutputzx.sna',force,128K : bankset 0 : org #8000 : ldir : run #8000,#BFFE",1}, // pas de bankset en legacy 128K
+	{"buildzx 'rasmoutputzx.sna',force,128K,LINEAR : bank 2 : ldir : run #8000,#BFFE",1}, // pas de bank en linear
+	{"buildzx 'rasmoutputzx.sna',force,128K,LINEAR : bankset 0 : org #8000 : ldir : run #8000,#BFFE",0},
 
 	{"org #C000 : breakpoint #1000 : nop",0},
 	{"org #C000 : breakpoint MEM : nop",0},
@@ -35220,6 +35249,7 @@ printf("testing simple extended CPR behaviour OK\n");
 	FileRemoveIfExists("rasmoutput.xpr");
 	FileRemoveIfExists("rasmoutput.cpr");
 	FileRemoveIfExists("rasmoutput.sna");
+	FileRemoveIfExists("rasmoutputzx.sna");
 	FileRemoveIfExists("autotest_edsk.dsk");
 	FileRemoveIfExists("autotestw.dsk");
 #endif
