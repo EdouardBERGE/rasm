@@ -1,7 +1,7 @@
 #define PROGRAM_NAME      "RASM"
 #define PROGRAM_VERSION   "3.3"
-#define PROGRAM_SUBVERSION   ".6"
-#define PROGRAM_VERSION_FLOAT   "3.36"
+#define PROGRAM_SUBVERSION   ".7"
+#define PROGRAM_VERSION_FLOAT   "3.37"
 #define PROGRAM_DATE      "14/12/2026"
 #define PROGRAM_COPYRIGHT "© 2017 BERGE Edouard / roudoudou"
 #ifndef SUPERFAST
