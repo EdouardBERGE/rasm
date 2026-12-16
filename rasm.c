@@ -26619,8 +26619,8 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 					unsigned char zxsnapheader[27]={0};
 					int f025=0,f123=0,b0=0;
 					int zibank[8]={0};
-					int zoffset[3]={0};
-					int zendoffset[3]={0};
+					int zoffset[8]={0};
+					int zendoffset[8]={0};
 					int zxerr=0;
 
 					if (ae->snapshot_name) {
