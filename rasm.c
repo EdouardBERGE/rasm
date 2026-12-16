@@ -31640,6 +31640,16 @@ struct s_autotest_keyword autotest_keyword[]={
 	{"assert pow2(1)==2:assert pow2(2)==4:assert pow2(4)==16:assert pow2(0.5)==sqrt(2):nop",0},
 	{"buildsna: bankset 0: org 0: run 0: brk: nop 10: defb 0xE5: nop 2: defb #E5,#E5: nop 2: defb #E5,#E5,#E5: nop",0},
 
+	// ZX snap
+	{"buildzx : bank 2 : ldir : run #8000,#BFFE",0},
+	{"buildzx : bankset 0 : org #8000 : ldir : run #8000,#BFFE",0},
+	{"buildzx 48K : bank 2 : ldir : run #8000,#BFFE",0},
+	{"buildzx 48K : bankset 0 : org #8000 : ldir : run #8000,#BFFE",0},
+	{"buildzx 128K : bank 2 : ldir : run #8000,#BFFE",0},
+	{"buildzx 128K : bankset 0 : org #8000 : ldir : run #8000,#BFFE",1}, // pas de bankset en legacy 128K
+	{"buildzx 128K,LINEAR : bank 2 : ldir : run #8000,#BFFE",1}, // pas de bank en linear
+	{"buildzx 128K,LINEAR : bankset 0 : org #8000 : ldir : run #8000,#BFFE",0},
+
 	{"org #C000 : breakpoint #1000 : nop",0},
 	{"org #C000 : breakpoint MEM : nop",0},
 	{"org #C000 : breakpoint IO : nop",0},
@@ -32136,9 +32146,9 @@ struct s_autotest_keyword autotest_keyword[]={
 	{" repeat 20,t: repeat 16,y: repeat 16,x: defb ((x+16*y)^(t*4))&255 : rend: rend: rend: save 'rasmoutput_tiles.bin',0,$ ",0}, // for further testing tiles with minimal hash
 
 	// fix dynamic alloc when not using all ZX rom	
-	{"buildzx : nop",0},
+	{"buildzx : nop",1}, // no stack => ERROR
 	// memory directive must warn (no error)
-	{"nop : buildzx : nop",0}, {"org #100 : buildzx : nop",0},
+	{"nop : buildzx : nop",1}, {"org #100 : buildzx : nop",1}, // buildzx is strictier than the other
 	{"nop : buildsna : nop",0}, {"org #100 : buildsna : nop",0},
 	{"nop : buildcpr : nop",0}, {"org #100 : buildcpr : nop",0},
 	{"nop : buildrom : nop",0}, {"org #100 : buildrom : nop",0},
