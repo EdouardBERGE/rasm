@@ -20,7 +20,7 @@ There is a cool French and English documentation, you should read it ;)
 
 ## Native format
 
-- CPC regular and extended cartridges
+- CPC regular and extended cartridges*
 - CPC snapshots up to 4M with RAM and ROM support
 - CPC EDSK (as many as you want in update or generation mode)
 - floppy HFE engine to manage ANY particular format
@@ -29,6 +29,16 @@ There is a cool French and English documentation, you should read it ;)
 - easy ZX snapshots for 48K and 128K model. Use the legendary linear BANKSET for easy output.
 - you can initialize memory with a snapshot or a cartridge (usefull to patch memory)
 
+## Extended Cartridge XPR and CPR as true existing hardware usage
+
+Rasm is able to output extended CPR which is supported by ACE-DL and Pico-GX hardware cartdrige replacement. The extended CPR allows you to simply use up to 1.5M which fits the legacy CPR format. No silly unlock to switch 512K slots, if you define more than 512K, you can use it. The usage is simple. The 3 last bytes of the ROM 0 switch the 512K slot when they are read. #3FFF read select first slot, #3FFE select 2nd slot and #3FFD select last slot. If you wan to be compatible with true hardware, you have to consider as adress the switch function, so the 4 last bytes may be used by hardware.
+
+Rasm is also able to output extended cartridge XPR up to 4M. The XPR format is more flexible. Rasm support only 512K slots but feel free to change the NBBK definition to benefit any mapping (like slots of 8 ROM only). The XPR represent an existing hardware (and not only Pico-GX). **That means if you use the XPR format, you know that you can produce physical copies. The hardware exists and is already set up.** There is no native way in Rasm to change NBBK definition. If you want so, tell me ;) As for extended CPR cartridge, the XPR format does not need an useless unlock to feature slot banking. The hardware XPR may break the 4M limit easily, the only limitation of 4M is due to Rasm (until...). The slot switching is the same : using ROM 0 mapping and selecting slot of NBBK ROM by reading bytes from #3FFF to #4000-numberOfSlots. It's simple and efficient.
+
+[ACE-DL](https://roudoudou.com/ACE-DL/) emulator supports extended CPR and full XPR.
+CPCEmuPower supports Rasm XPR
+There is probably SugarBox emulator for XPR and other projects.
+
 ## Debug output
 
 - relevant error messages
@@ -36,7 +46,9 @@ There is a cool French and English documentation, you should read it ;)
 - symbols import, or export in files, CPC snapshot
 - breakpoint export in CPC snapshot or files
 - dependencies export for makefile creation
-- [ACE-DL](https://roudoudou.com/ACE-DL/) debug chunk in snapshot and cartridge for unprecedented debug experience
+- rasm/REMU debug chunk in snapshot and cartridge for unprecedented debug experience*
+
+  *the chunk is supported by many emulators like [ACE-DL](https://roudoudou.com/ACE-DL/), [SugarBox](https://github.com/Tom1975/SugarboxV2), [BEMU](https://github.com/rgiot/bemu/releases/tag/latest), ...
 
 ## Mostly unlimited design
 
