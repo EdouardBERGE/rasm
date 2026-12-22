@@ -4704,6 +4704,22 @@ char *TranslateTag(struct s_assenv *ae, char *varbuffer, int *touched, const int
 }
 
 
+/* PUSH/POP with many registers, cost for each one of them (IY was already replaced by IX) */
+int __CountPushPop(const char *zearg, const int costIX, const int cost)
+{
+	#undef FUNC
+	#define FUNC "__CountPushPop"
+
+	int total=0;
+
+	while (zearg) {
+		if (strncmp(zearg,"IX",2)==0) total+=costIX; else total+=cost;
+		zearg=strchr(zearg,',');
+		if (zearg) zearg++;
+	}
+	return total;
+}
+
 int __GETNOP(struct s_assenv *ae,char *oplist, const int didx)
 {
 	#undef FUNC
@@ -4767,6 +4783,7 @@ int __GETNOP(struct s_assenv *ae,char *oplist, const int didx)
 			case CRC_RRCA:
 			case CRC_RRA:
 			case CRC_NOP:
+			case CRC_HALT: // meaningless but at least one nop
 			case CRC_CCF:
 			case CRC_DAA:
 			case CRC_SCF:
@@ -4814,7 +4831,7 @@ int __GETNOP(struct s_assenv *ae,char *oplist, const int didx)
 
 			case CRC_PUSH:
 				if (zearg) {
-					if (strcmp(zearg,"IX")==0) tick+=5; else tick+=4;
+					tick+=__CountPushPop(zearg,5,4);
 				} else {
 					MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"unsupported opcode [%s] for GETNOP, see documentation about this directive\n",opcode[idx]);
 				}
@@ -4822,7 +4839,7 @@ int __GETNOP(struct s_assenv *ae,char *oplist, const int didx)
 
 			case CRC_POP:
 				if (zearg) {
-					if (strcmp(zearg,"IX")==0) tick+=4; else tick+=3;
+					tick+=__CountPushPop(zearg,4,3);
 				} else {
 					MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"unsupported opcode [%s] for GETNOP, see documentation about this directive\n",opcode[idx]);
 				}
@@ -4935,12 +4952,8 @@ int __GETNOP(struct s_assenv *ae,char *oplist, const int didx)
 				tick+=4;
 				break;
 			case CRC_CALL:
-				// CALL is supposed to skip! (or not...) @@TODO les conditioooooooons
-				tick+=5;
-				if (zearg) {
-					if (strstr(zearg,"Z")) tick-=2;
-					if (strstr(zearg,"C")) tick-=2;
-				}
+				// conditionnal CALL is supposed to skip!
+				if (zearg && strchr(zearg,',')) tick+=3; else tick+=5;
 				break;
 			case CRC_JR:
 				// JR is supposed to loop!
@@ -5202,6 +5215,7 @@ int __GETTICK(struct s_assenv *ae, char *oplist, const int didx)
 			case CRC_RRCA:
 			case CRC_RRA:
 			case CRC_NOP:
+			case CRC_HALT: // meaningless but at least one nop
 			case CRC_CCF:
 			case CRC_DAA:
 			case CRC_SCF:
@@ -5250,7 +5264,7 @@ int __GETTICK(struct s_assenv *ae, char *oplist, const int didx)
 
 			case CRC_PUSH:
 				if (zearg) {
-					if (strcmp(zearg,"IX")==0) tick+=15; else tick+=11;
+					tick+=__CountPushPop(zearg,15,11);
 				} else {
 					MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"unsupported opcode [%s] for GETTICK, see documentation about this directive\n",opcode[idx]);
 				}
@@ -5258,7 +5272,7 @@ int __GETTICK(struct s_assenv *ae, char *oplist, const int didx)
 
 			case CRC_POP:
 				if (zearg) {
-					if (strcmp(zearg,"IX")==0) tick+=14; else tick+=10;
+					tick+=__CountPushPop(zearg,14,10);
 				} else {
 					MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"unsupported opcode [%s] for GETTICK, see documentation about this directive\n",opcode[idx]);
 				}
@@ -5372,8 +5386,8 @@ int __GETTICK(struct s_assenv *ae, char *oplist, const int didx)
 				tick+=13;
 				break;
 			case CRC_CALL:
-				// CALL is supposed to skip!
-				tick+=10;
+				// conditionnal CALL is supposed to skip!
+				if (zearg && strchr(zearg,',')) tick+=10; else tick+=17;
 				break;
 			case CRC_JR:
 				// JR is supposed to loop!
@@ -5539,8 +5553,8 @@ int __GETTICK(struct s_assenv *ae, char *oplist, const int didx)
 									case CRC_D:
 									case CRC_E:
 									case CRC_H:
-									case CRC_L:tick+=19;break;
-									default:tick+=23;
+									case CRC_L:
+									default:tick+=19;
 								}
 							} else if (listarg[0][0]=='(' && listarg[0][strlen(listarg[0])-1]==')') {
 								/* memory */
@@ -5900,7 +5914,7 @@ int __GETSIZE(struct s_assenv *ae, char *oplist, const int didx)
 
 			case CRC_PUSH:
 				if (zearg) {
-					if (strcmp(zearg,"IX")==0) osize+=2; else osize+=1;
+					osize+=__CountPushPop(zearg,2,1);
 				} else {
 					MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"unsupported opcode [%s] for GETSIZE, see documentation about this directive\n",opcode[idx]);
 				}
@@ -5908,7 +5922,7 @@ int __GETSIZE(struct s_assenv *ae, char *oplist, const int didx)
 
 			case CRC_POP:
 				if (zearg) {
-					if (strcmp(zearg,"IX")==0) osize+=2; else osize+=1;
+					osize+=__CountPushPop(zearg,2,1);
 				} else {
 					MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"unsupported opcode [%s] for GETSIZE, see documentation about this directive\n",opcode[idx]);
 				}
@@ -13020,7 +13034,7 @@ void _LD(struct s_assenv *ae) {
 							EnforceNoAddressingMode(ae->idx+2);
 							PushExpression(ae,ae->idx+1,E_EXPRESSION_IV8);
 							PushExpression(ae,ae->idx+2,E_EXPRESSION_3V8);
-							ae->nop+=6;ae->tick+=23;
+							ae->nop+=6;ae->tick+=19;
 					}
 				} else if (strncmp(ae->wl[ae->idx+1].w,"(IY",3)==0 && (ae->wl[ae->idx+1].w[3]=='+' || ae->wl[ae->idx+1].w[3]=='-'  || ae->wl[ae->idx+1].w[3]==')')) {
 					switch (GetCRC(ae->wl[ae->idx+2].w)) {
@@ -13039,7 +13053,7 @@ void _LD(struct s_assenv *ae) {
 							EnforceNoAddressingMode(ae->idx+2);
 							PushExpression(ae,ae->idx+1,E_EXPRESSION_IV8);
 							PushExpression(ae,ae->idx+2,E_EXPRESSION_3V8);
-							ae->nop+=6;ae->tick+=23;
+							ae->nop+=6;ae->tick+=19;
 					}
 				} else if (StringIsMem(ae->wl[ae->idx+1].w)) {
 					switch (GetCRC(ae->wl[ae->idx+2].w)) {
@@ -13705,7 +13719,7 @@ void _SET(struct s_assenv *ae) {
 }
 
 void _DEFS(struct s_assenv *ae) {
-	int i,r,v;
+	int i,r,v,ie,firstie,startadr;
 	if (ae->wl[ae->idx].t) {
 		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"Syntax is DEFS repeat,value or DEFS repeat\n");
 	} else do {
@@ -13720,11 +13734,22 @@ void _DEFS(struct s_assenv *ae) {
 			if (r<0) {
 				MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"DEFS size must be greater or equal to zero\n");
 			}
+			/* keep flexibility with delayed expression, but this is the same value for each byte, then $ and $$ must
+			   stay on the first one */
+			startadr=ae->codeadr;
+			firstie=ae->ie;
 			for (i=0;i<r;i++) {
-				/* keep flexibility */
+				ie=ae->ie;
+				ae->codeadr=startadr;
 				PushExpression(ae,ae->idx+1,E_EXPRESSION_0V8);
 				ae->nop+=1;
+				/* inside loop or macro, each expression has its own translation => use the first one */
+				if (ie>firstie && ae->ie>ie && ae->expression[ie].reference) {
+					MemFree(ae->expression[ie].reference);
+					ae->expression[ie].reference=TxtStrDup(ae->expression[firstie].reference);
+				}
 			}
+			if (r>0) ae->codeadr=startadr+r;
 			ae->idx++;
 		} else if (ae->wl[ae->idx].t==1) {
 			//ExpressionFastTranslate(ae,&ae->wl[ae->idx].w,0);
@@ -21480,7 +21505,7 @@ void __WHILE(struct s_assenv *ae) {
 			}
 		}
 
-		ExpressionFastTranslate(ae,&ae->wl[ae->idx+1].w,0);
+		// do not translate the condition in the wordlist, WEND must evaluate it again (with tags!)
 		if (!ComputeExpression(ae,ae->wl[ae->idx+1].w,ae->codeadr,0,2)) {
 			/* skip while block */
 			___internal_skip_loop_block(ae,E_LOOPSTYLE_WHILE);
