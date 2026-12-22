@@ -6408,6 +6408,24 @@ char *getOperatorStr(const int operator) {
 	return opStr;
 }
 
+/*
+	the symbol % is a modulo when there is an operand before (value, label, closing parenthesis...)
+	otherwise this is the prefix of a binary value
+*/
+int IsModuloSymbol(struct s_assenv *ae, const char *expr, const int idx)
+{
+	#undef FUNC
+	#define FUNC "IsModuloSymbol"
+
+	if (!idx) return 0;
+	switch (expr[idx-1]) {
+		case ')':
+		case '"':
+		case '\'':return 1;
+		default:return ae->AutomateExpressionValidChar[((int)expr[idx-1])&0xFF];
+	}
+}
+
 double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,const int ptr, const int didx)
 {
 	#undef FUNC
@@ -6426,7 +6444,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 	struct s_compute_element stackelement;
 	int o2,okclose,itoken;
 	
-	int idx=0,crc,icheck,is_binary,ivar=0;
+	int idx=0,crc,icheck,ivar=0;
 	char asciivalue[11];
 	unsigned char c;
 	int accu_err=0;
@@ -6675,44 +6693,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 			/* operator OR binary value */
 			case '%':
 				/* % symbol may be a modulo or a binary literal value */
-				is_binary=0;
-				for (icheck=1;zeexpression[idx+icheck];icheck++) {
-					switch (zeexpression[idx+icheck]) {
-						case '1':
-						case '0':/* still binary */
-							is_binary=1;
-							break;
-						case '+':
-						case '-':
-						case '/':
-						case '*':
-						case '|':
-						case 'm':
-						case '%':
-						case '^':
-						case '&':
-						case '(':
-						case ')':
-						case '=':
-						case '<':
-						case '>':
-						case '!':
-						case '[':
-						case ']':
-							if (is_binary) is_binary=2; else is_binary=-1;
-							break;
-						default:
-							is_binary=-1;
-					}
-					if (is_binary==2) {
-						break;
-					}
-					if (is_binary==-1) {
-						is_binary=0;
-						break;
-					}
-				}
-				if (!is_binary) {
+				if (IsModuloSymbol(ae,zeexpression,idx)) {
 					allow_minus_as_sign=1;
 					c='m';
 					break;
@@ -7835,6 +7816,7 @@ printf("=== STACK EXECUTION ===\n");
 					}
 					paccu--;
 					break;
+				case E_COMPUTE_OPERATION_NOT:/* half operator, half function */ if (paccu>0) accu[paccu-1]=!(((int)accu[paccu-1])&workinterval);break;
 				case E_COMPUTE_OPERATION_SHL:if (paccu>1) accu[paccu-2]=((int)accu[paccu-2])<<((int)accu[paccu-1]);
 								if (((int)accu[paccu-1])>31 || ((int)accu[paccu-1])<-31) {
 									if (!ae->nowarning) {
@@ -8339,7 +8321,7 @@ printf("=== STACK EXECUTION ===\n");
 				case E_COMPUTE_OPERATION_LOWER:if (paccu>1) accu[paccu-2]=accu[paccu-2]<accu[paccu-1];paccu--;break;
 				case E_COMPUTE_OPERATION_LOWEREQ:if (paccu>1) accu[paccu-2]=accu[paccu-2]<=accu[paccu-1];paccu--;break;
 				case E_COMPUTE_OPERATION_EQUAL:if (paccu>1) accu[paccu-2]=fabs(accu[paccu-2]-accu[paccu-1])<0.000001;paccu--;break;
-				case E_COMPUTE_OPERATION_NOTEQUAL:if (paccu>1) accu[paccu-2]=accu[paccu-2]!=accu[paccu-1];paccu--;break;
+				case E_COMPUTE_OPERATION_NOTEQUAL:if (paccu>1) accu[paccu-2]=fabs(accu[paccu-2]-accu[paccu-1])>=0.000001;paccu--;break; // must be the opposite of EQUAL
 				case E_COMPUTE_OPERATION_GREATER:if (paccu>1) accu[paccu-2]=accu[paccu-2]>accu[paccu-1];paccu--;break;
 				case E_COMPUTE_OPERATION_GREATEREQ:if (paccu>1) accu[paccu-2]=accu[paccu-2]>=accu[paccu-1];paccu--;break;
 				/* functions */
@@ -8784,6 +8766,8 @@ double ComputeExpression(struct s_assenv *ae,char *expr, const int ptr, const in
 	double v;
 	struct s_alias curalias;
 	struct s_expr_dico *curdic;
+	char **tokens;
+	int i,nbToken,selfalias=0;
 
 
 	while (!ae->AutomateExpressionDecision[((int)expr[idx])&0xFF]) idx++;
@@ -8868,43 +8852,30 @@ printf("%s\n",curalias.translation);
 				curalias.len=strlen(curalias.translation);
 				curalias.autorise_export=ae->autorise_export;
 				curalias.iw=ae->idx;
-				if (InsertAliasToTree(ae,&curalias)) {
-					char **tokens;
-					int i,nbToken;
+				/* is there the alias himself in the alias? Must be checked before the insertion */
+				tokens=getToken(curalias.translation,&nbToken);
+				for (i=0;i<nbToken;i++) {
+					if (strcmp(tokens[i],curalias.alias)==0) selfalias=1;
+					MemFree(tokens[i]);
+				}
+				if (nbToken) MemFree(tokens);
 
-					//printf("alias=%s\n",curalias.alias);
-					// is there the alias himself in the alias...
-					tokens=getToken(curalias.translation,&nbToken);
-					for (i=0;i<nbToken;i++) {
-						//printf("token=[%s]\n",tokens[i]);
-						if (strcmp(tokens[i],curalias.alias)==0) {
-							MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"Alias are not variables, use = instead of EQU\n");
-							MemFree(curalias.translation);
-							MemFree(curalias.alias);
-							curalias.alias=NULL;
+				if (selfalias) {
+					MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"Alias are not variables, use = instead of EQU\n");
+					MemFree(curalias.translation);
+					MemFree(curalias.alias);
+				} else if (InsertAliasToTree(ae,&curalias)) {
+					ObjectArrayAddDynamicValueConcat((void**)&ae->alias,&ae->ialias,&ae->malias,&curalias,sizeof(curalias));
+					for (i=0;i<ae->ialias-1;i++) {
+						/* is there previous aliases in the new alias? */
+						if (strstr(ae->alias[ae->ialias-1].translation,ae->alias[i].alias)) {
+							/* there is a match, apply alias translation */
+							ExpressionFastTranslate(ae,&ae->alias[ae->ialias-1].translation,2);
+							/* need to compute again len */
+							ae->alias[ae->ialias-1].len=strlen(ae->alias[ae->ialias-1].translation);
+							break;
 						}
 					}
-					if (nbToken) {
-						for (i=0;i<nbToken;i++) {
-							MemFree(tokens[i]);
-						}
-						MemFree(tokens);
-					}
-					
-					if (curalias.alias) {
-						ObjectArrayAddDynamicValueConcat((void**)&ae->alias,&ae->ialias,&ae->malias,&curalias,sizeof(curalias));
-						for (i=0;i<ae->ialias-1;i++) {
-							/* is there previous aliases in the new alias? */
-							if (strstr(ae->alias[ae->ialias-1].translation,ae->alias[i].alias)) {
-								/* there is a match, apply alias translation */
-								ExpressionFastTranslate(ae,&ae->alias[ae->ialias-1].translation,2);
-								/* need to compute again len */
-								ae->alias[ae->ialias-1].len=strlen(ae->alias[ae->ialias-1].translation);
-								break;
-							}
-						}
-					}
-
 				} else {
 					MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"Duplicate alias [%s]\n",expr);
 					MemFree(curalias.translation);
@@ -9091,7 +9062,10 @@ void ExpressionFastTranslate(struct s_assenv *ae, char **ptr_expr, const int ful
 	char *expr,*locallabel;
 	int curly=0,curlyflag=0;
 	char *Automate;
-	int recurse=-1,recursecount=0;
+	/* nested alias replacements: length of the expression after each one of them */
+	static int *recurse=NULL;
+	static int maxrecurse=0;
+	int irecurse=0,tail;
 
 	//StateMachineResizeBuffer(&varbuffer,128,&maxivar);
 	varbuffer=ae->fastVarBuffer;
@@ -9179,6 +9153,12 @@ printf("fast [%s]\n",expr);
 			case ',':
 				idx++;
 				break;
+			case '%':
+				if (IsModuloSymbol(ae,expr,idx)) {
+					idx++;
+					break;
+				}
+				/* binary value */
 			default:
 				startvar=idx;
 				if (ae->AutomateExpressionValidCharFirst[((int)c)&0xFF]) {
@@ -9373,17 +9353,17 @@ printf("ExpressionFastTranslate SearchAlias inside module => varbuffer=[%s]\n",v
 					curalias->used=1;
 					newlen=curalias->len;
 					lenw=strlen(expr);
-					/* infinite replacement check */
-					if (recurse<=startvar) {
-						/* recurse maximum count is a mix of alias len and alias number */
-						if (recursecount>ae->ialias) {
-							if (strchr(expr,'~')!=NULL) *strchr(expr,'~')=0;
-							MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"alias definition of %s has infinite recursivity\n",expr);
-							expr[0]=0; /* avoid some errors due to shitty definition */
-							return;
-						} else {
-							recursecount++;
-						}
+					/* infinite replacement check: replaced text is parsed again, so we are still inside a previous
+					   alias as long as there is more text on the right than after this one. There cannot be more
+					   nested aliases than existing ones */
+					tail=lenw-startvar-ivar;
+					while (irecurse && recurse[irecurse-1]>=tail) irecurse--;
+					IntArrayAddDynamicValueConcat(&recurse,&irecurse,&maxrecurse,tail);
+					if (irecurse>ae->ialias+1) {
+						if (strchr(expr,'~')!=NULL) *strchr(expr,'~')=0;
+						MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"alias definition of %s has infinite recursivity\n",expr);
+						expr[0]=0; /* avoid some errors due to shitty definition */
+						return;
 					}
 					if (newlen>ivar) {
 						/* realloc bigger */
@@ -9395,7 +9375,6 @@ printf("ExpressionFastTranslate SearchAlias inside module => varbuffer=[%s]\n",v
 					strncpy(expr+startvar,curalias->translation,newlen); /* copy without zero terminator */
 					found_replace=1;
 					/* need to parse again alias because of delayed declarations */
-					recurse=startvar;
 					idx=startvar;
 					ivar=0;
 				} else {
