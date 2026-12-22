@@ -384,7 +384,8 @@ E_COMPUTE_OPERATION_GETSIZE    =69,
 E_COMPUTE_OPERATION_IS_REGISTER=70,
 E_COMPUTE_OPERATION_FILEBYTE   =71,
 E_COMPUTE_OPERATION_COUNTNOPS  =72,
-E_COMPUTE_OPERATION_END        =73
+E_COMPUTE_OPERATION_NEG        =73, // unary minus, works like a function without parenthesis
+E_COMPUTE_OPERATION_END        =74
 };
 
 struct s_compute_element {
@@ -6342,6 +6343,7 @@ char *getOperatorStr(const int operator) {
 		case E_COMPUTE_OPERATION_MOD:strcpy(opStr,"mod");break;
 		case E_COMPUTE_OPERATION_XOR:strcpy(opStr,"xor");break;
 		case E_COMPUTE_OPERATION_NOT:strcpy(opStr,"!");break;
+		case E_COMPUTE_OPERATION_NEG:strcpy(opStr,"-");break;
 		case E_COMPUTE_OPERATION_SHL:strcpy(opStr,"<<");break;
 		case E_COMPUTE_OPERATION_SHR:strcpy(opStr,">>");break;
 		case E_COMPUTE_OPERATION_BAND:strcpy(opStr,"&&");break;
@@ -6472,15 +6474,8 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 	if (!zeexpression[0]) {
 		return 0;
 	}
-	/* double hack if the first value is negative */
-	if (zeexpression[0]=='-') {
-		if (ae->AutomateExpressionValidCharFirst[(int)zeexpression[1]&0xFF]) {
-			allow_minus_as_sign=1;
-		} else {
-			memset(&stackelement,0,sizeof(stackelement));
-			ObjectArrayAddDynamicValueConcat((void **)&ae->computectx->tokenstack,&nbtokenstack,&ae->computectx->maxtokenstack,&stackelement,sizeof(stackelement));
-		}
-	}
+	/* the first minus is always a sign */
+	if (zeexpression[0]=='-') allow_minus_as_sign=1;
 
 	/* is there ascii char? */
 	while ((c=zeexpression[idx])!=0) {
@@ -6643,6 +6638,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 				if (allow_minus_as_sign) {
 					/* previous char was an opening parenthesis or an operator */
 					ivar=0;
+					startvar=idx; // an alias may be replaced here
 					ae->computectx->varbuffer[ivar++]='-';
 					//StateMachineResizeBuffer(&ae->computectx->varbuffer,ivar,&ae->computectx->maxivar);
 					c=zeexpression[++idx];
@@ -6655,33 +6651,13 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 							//StateMachineResizeBuffer(&ae->computectx->varbuffer,ivar,&ae->computectx->maxivar);
 							c=zeexpression[++idx];
 						}
-					} else {
-#if 0
-						// hack " (-( " model
-						if (c=='(') {
-							zeexpression=TxtReplace(zeexpression,"(-(","(0-(",0);
-							original=0; // not an original string anymore
-							// restart engine in a proper state...
-							nboperatorstack=parenth=ivar=idx=maccu=accu_err=0;
-							startvar=is_string=allow_minus_as_sign=0;
-							nbtokenstack=nbcomputestack=0;
-							continue;
-						}
-#endif
-						//  handling properly this particular case without realloc or restarting engine
-						if (c=='(' && idx>1 && zeexpression[idx-2]=='(') {
-							// add a literal value ZERO in the stack before minus sign
-							stackelement.operator=E_COMPUTE_OPERATION_PUSH_DATASTC;
-							stackelement.value=0;
-							stackelement.string=NULL;
-							ObjectArrayAddDynamicValueConcat((void **)&ae->computectx->tokenstack,&nbtokenstack,&ae->computectx->maxtokenstack,&stackelement,sizeof(stackelement));
-							allow_minus_as_sign=0;
-							ivar=0;
-							// cheat parser to let him continue like it is supposed to be
-							c='-';
-							idx--; // because there is a ++ afterward
-							break;
-						}
+					} else if (c=='(' || c=='-' || c=='!') {
+						/* the minus is applied to a parenthesis, another minus or a NOT => real unary operator */
+						memset(&stackelement,0,sizeof(stackelement));
+						stackelement.operator=E_COMPUTE_OPERATION_NEG;
+						ObjectArrayAddDynamicValueConcat((void **)&ae->computectx->tokenstack,&nbtokenstack,&ae->computectx->maxtokenstack,&stackelement,sizeof(stackelement));
+						ivar=0;
+						continue;
 					}
 					ae->computectx->varbuffer[ivar]=0;
 					if (ivar<2) {
@@ -6992,8 +6968,13 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 								do {
 									if (math_keyword[imkey].crc==crc && strcmp(math_keyword[imkey].mnemo+1,ae->computectx->varbuffer+minusptr+1)==0) {
 										/* push function as operator! */
-										stackelement.operator=math_keyword[imkey].operation;
 										stackelement.string=NULL;
+										if (minusptr) {
+											/* the minus is applied to the result of the function */
+											stackelement.operator=E_COMPUTE_OPERATION_NEG;
+											ObjectArrayAddDynamicValueConcat((void **)&ae->computectx->tokenstack,&nbtokenstack,&ae->computectx->maxtokenstack,&stackelement,sizeof(stackelement));
+										}
+										stackelement.operator=math_keyword[imkey].operation;
 										/************************************************
 										      C R E A T E    E X T R A     T O K E N
 										************************************************/
@@ -7405,13 +7386,9 @@ printf("stage 2 | page=%d | ptr=%X ibank=%d\n",page,curlabel->ptr,curlabel->iban
 										strncpy(zeexpression+startvar+minusptr,curalias->translation,newlen); /* copy without zero terminator */
 										if (minusptr && !ae->AutomateExpressionValidCharFirst[(int)zeexpression[startvar + minusptr]&0xFF]) {
 											/* the preserved unary "-" no longer merges into a signed literal now that the alias
-											   text follows it (e.g. "-SOME_ALIAS" expanding to "-(3+4)*2") - push the same
-											   empty token used for a leading "-(" at function entry (the "double hack",
-											   ~line 6246), since that one-time check ran before this alias substitution
-											   and never saw the resulting text */
-											memset(&stackelement,0,sizeof(stackelement));
-											ObjectArrayAddDynamicValueConcat((void **)&ae->computectx->tokenstack,&nbtokenstack,&ae->computectx->maxtokenstack,&stackelement,sizeof(stackelement));
-											allow_minus_as_sign=0;
+											   text follows it (e.g. "-SOME_ALIAS" expanding to "-(3+4)*2") - parse it again
+											   as a sign in order to get an unary operator */
+											allow_minus_as_sign=1;
 										}
 										idx=startvar;
 										ivar=0;
@@ -7699,7 +7676,6 @@ printf("op-- string=%p\n",ae->computectx->operatorstack[o2].string);
 			case E_COMPUTE_OPERATION_OR:
 			case E_COMPUTE_OPERATION_MOD:
 			case E_COMPUTE_OPERATION_XOR:
-			case E_COMPUTE_OPERATION_NOT:
 			case E_COMPUTE_OPERATION_SHL:
 			case E_COMPUTE_OPERATION_SHR:
 			case E_COMPUTE_OPERATION_BAND:
@@ -7725,6 +7701,10 @@ printf("ADD OPERATOR %s string=%p\n",getOperatorStr(ae->computectx->tokenstack[i
 				}
 				ObjectArrayAddDynamicValueConcat((void **)&ae->computectx->operatorstack,&nboperatorstack,&ae->computectx->maxoperatorstack,&ae->computectx->tokenstack[itoken],sizeof(stackelement));
 				break;
+			// prefix operators must not pop anything, their operand is not known yet
+			case E_COMPUTE_OPERATION_NOT:
+			case E_COMPUTE_OPERATION_NEG:
+			// functions
 			case E_COMPUTE_OPERATION_SIN:
 			case E_COMPUTE_OPERATION_COS:
 			case E_COMPUTE_OPERATION_INT:
@@ -7883,6 +7863,7 @@ printf("=== STACK EXECUTION ===\n");
 				case E_COMPUTE_OPERATION_GREATER:if (paccu>1) accu[paccu-2]=((int)accu[paccu-2]&workinterval)>((int)accu[paccu-1]&workinterval);paccu--;break;
 				case E_COMPUTE_OPERATION_GREATEREQ:if (paccu>1) accu[paccu-2]=((int)accu[paccu-2]&workinterval)>=((int)accu[paccu-1]&workinterval);paccu--;break;
 				/* functions */
+				case E_COMPUTE_OPERATION_NEG:if (paccu>0) accu[paccu-1]=(-(int)accu[paccu-1])&workinterval;break;
 				case E_COMPUTE_OPERATION_SIN:if (paccu>0) accu[paccu-1]=(int)sin(accu[paccu-1]*3.1415926545/180.0);break;
 				case E_COMPUTE_OPERATION_COS:if (paccu>0) accu[paccu-1]=(int)cos(accu[paccu-1]*3.1415926545/180.0);break;
 				case E_COMPUTE_OPERATION_ASIN:if (paccu>0) accu[paccu-1]=(int)asin(accu[paccu-1])*180.0/3.1415926545;break;
@@ -8362,6 +8343,7 @@ printf("=== STACK EXECUTION ===\n");
 				case E_COMPUTE_OPERATION_GREATER:if (paccu>1) accu[paccu-2]=accu[paccu-2]>accu[paccu-1];paccu--;break;
 				case E_COMPUTE_OPERATION_GREATEREQ:if (paccu>1) accu[paccu-2]=accu[paccu-2]>=accu[paccu-1];paccu--;break;
 				/* functions */
+				case E_COMPUTE_OPERATION_NEG:if (paccu>0) accu[paccu-1]=-accu[paccu-1];break;
 				case E_COMPUTE_OPERATION_SIN:if (paccu>0) accu[paccu-1]=sin(accu[paccu-1]*3.1415926545/180.0);break;
 				case E_COMPUTE_OPERATION_COS:if (paccu>0) accu[paccu-1]=cos(accu[paccu-1]*3.1415926545/180.0);break;
 				case E_COMPUTE_OPERATION_ASIN:if (paccu>0) accu[paccu-1]=asin(accu[paccu-1])*180.0/3.1415926545;break;
