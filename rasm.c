@@ -8908,8 +8908,9 @@ printf("***********\n");
 								case '/':if (v==0) {
 										MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"division by zero (div) in expression  [%s]\n",expr);
 									 } else {
-										 curdic->v/=v;ptr_exp[-1]='/';break;
+										 curdic->v/=v;ptr_exp[-1]='/';
 									}
+									 break;
 								/* bit operations */
 								case '|':curdic->v=((int)curdic->v)|((int)v);ptr_exp[-1]='|';break;
 								case '&':curdic->v=((int)curdic->v)&((int)v);ptr_exp[-1]='&';break;
