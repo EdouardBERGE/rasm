@@ -473,6 +473,7 @@ struct s_expression {
 	int ibank;                /* ibank of expression */
 	int iorgzone;             /* org of expression */
 	char *module;
+	int nop;                  /* nop counter when the expression was pushed, for COUNTNOPS with $ */
 	/*  RELOCATE SUPPORT FOR STATEMENTS REFERENCING $ (current code address) */
 	int wcodeadr;              /* codeadr of the instruction's literal field - captured before the pre-existing
 	                               "$" rewind resets codeadr back to the opcode start, so the real
@@ -1238,6 +1239,8 @@ struct s_assenv {
 	int nbbank,maxbank;
 	int *memsize;
 	int nbmemsize,maxmemsize;
+	int *memalloc; // real allocated size for each bank, as memsize does not grow with crunched sections
+	int nbmemalloc,maxmemalloc;
 	int zxsnap;
 	int forcetape,forcezx,forcecpr,forceROM,forceROMconcat,bankmode,snacpr;
 	int amsdos,forcesnapshot,packedbank,extendedCPR,xpr,cprinfo,cprinfo_export;
@@ -2075,13 +2078,14 @@ int _internal_LevenshteinDistance(const char *s,  const char *t)
    return r;
 }
 
+static unsigned int FastRandSeed=0x12345678;
+
 unsigned int FastRand()
 {
         #undef FUNC
         #define FUNC "FastRand"
-	static unsigned int zeseed=0x12345678;
-        zeseed=214013*zeseed+2531011;
-        return (zeseed>>16)&0x7FFF;
+        FastRandSeed=214013*FastRandSeed+2531011;
+        return (FastRandSeed>>16)&0x7FFF;
 }
 
 
@@ -3340,6 +3344,7 @@ void FreeAssenv(struct s_assenv *ae)
 	for (i=0;i<256;i++) {
 		if (ae->iwnameromsna[i]) MemFree(ae->iwnameromsna[i]);
 	}
+	if (ae->memalloc) MemFree(ae->memalloc);
 	for (i=0;i<ae->nbbank;i++) {
 		if (ae->mem[i]) MemFree(ae->mem[i]);
 	}
@@ -3557,53 +3562,69 @@ void ___internal_output_disabled(struct s_assenv *ae,const unsigned char v)
 	#define FUNC "fake ___output"
 }
 
-void ___internal_output_extend(struct s_assenv *ae,const unsigned char v)
-{
-	/* limit exceededn, second chance if crunched section */
-	int requested_block;
-	int iscrunched=0;
-	int i;
+/*
+	___extend_bank
 
-	// limit exceed, are we using crunched sections?
+	the only place where the memory of a bank is growing, with LIMIT ...,EXTENDED or with crunched sections
+
+	needed: size of the bank in order to store the data
+	return: zero if this is not allowed (error is done, output is disabled)
+*/
+int ___extend_bank(struct s_assenv *ae, const int needed)
+{
+	#undef FUNC
+	#define FUNC "___extend_bank"
+
+	int i,iscrunched=0;
+	int bank=ae->activebank;
+	int size;
+
 	for (i=ae->ilz-1;i>=0;i--) {
-		if (ae->lzsection[i].ibank==ae->activebank) {
+		if (ae->lzsection[i].ibank==bank) {
 			iscrunched=1;
 			break;
 		}
 	}
 
-	if (!iscrunched && !ae->extended) {
-		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"output exceed limit %04X\n",ae->maxptr);
+	if (!iscrunched && (!ae->extended || needed>ae->extended_limit)) {
+		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"output exceed limit %04X\n",ae->extended?ae->extended_limit:ae->maxptr);
 		ae->stop=1;
 		___output=___internal_output_disabled;
-		return;
+		return 0;
 	}
 
-	if (iscrunched)
-	if (ae->maxptr&0xFFFF) {
-		rasm_printf(ae,KWARNING"Warning: Specific limits are not applied  when using crunched sections, cause memory blocks are moved unpredictably\n");
+	if (iscrunched && (ae->maxptr&0xFFFF)) {
+		rasm_printf(ae,KWARNING"Warning: Specific limits are not applied when using crunched sections, cause memory blocks are moved unpredictably\n");
 		if (ae->erronwarn) MaxError(ae);
 	}
 
+	/* never shrink, as we may come back to a bank already extended */
+	size=((needed+0xFFFF)>>16)*65536;
+	if (size>ae->memalloc[bank]) {
 #if TRACE_LZ
-	printf("**output exceed limit** extending memory space\n");
+		printf("**output exceed limit** extending memory space\n");
 #endif
-	requested_block=ae->outputadr>>16;
-	ae->mem[ae->activebank]=MemRealloc(ae->mem[ae->activebank],(requested_block+1)*65536);
-	ae->maxptr=(requested_block+1)*65536;
-	if (ae->maxptr<ae->extended_limit) ae->maxptr=ae->extended_limit;
+		ae->mem[bank]=MemRealloc(ae->mem[bank],size);
+		memset(ae->mem[bank]+ae->memalloc[bank],0,size-ae->memalloc[bank]);
+		ae->memalloc[bank]=size;
+		if (!iscrunched) rasm_printf(ae,KWARNING"[%s:%d] Warning: physical output overflow 64k\n",GetCurrentFile(ae),ae->wl[ae->idx].l);
+	}
+
+	/* maxptr must NEVER be greater than allocated memory */
+	ae->maxptr=ae->memalloc[bank];
+	if (!iscrunched && ae->maxptr>ae->extended_limit) ae->maxptr=ae->extended_limit;
+	/* crunched sections use more than 64K only until they are crunched, then memsize must not change */
+	if (ae->extended) ae->memsize[bank]=ae->maxptr;
+	return 1;
+}
+
+void ___internal_output_extend(struct s_assenv *ae,const unsigned char v)
+{
+	/* limit exceeded, second chance if crunched section or extended limit */
+	if (!___extend_bank(ae,ae->outputadr+1)) return;
 	// eventually write byte ^_^
 	ae->mem[ae->activebank][ae->outputadr++]=v;
 	ae->codeadr++;
-
-	if (!iscrunched) rasm_printf(ae,KWARNING"[%s:%d] Warning: physical output overflow 64k\n",GetCurrentFile(ae),ae->wl[ae->idx].l);
-		if (0) if (!ae->codeadrwrapwarned) {
-			ae->codeadrwrapwarned=1;
-			if (!ae->nowarning) {
-				rasm_printf(ae,KWARNING"[%s:%d] Warning: codeadr wrapped to #0000 (physical output kept growing past 64K)\n",GetCurrentFile(ae),ae->wl[ae->idx].l);
-				if (ae->erronwarn) MaxError(ae);
-			}
-		}
 }
 void ___internal_output(struct s_assenv *ae,const unsigned char v)
 {
@@ -3665,7 +3686,6 @@ void ___output_set_limit(struct s_assenv *ae,const int zelimit,const int extende
 		limit=zelimit;
 		ae->extended=extended?1:0;
 		if (extended) {
-			limit=65536;
 			ae->extended_limit=zelimit;
 			// current org must have the flag!
 			ae->orgzone[ae->io-1].extended=1;
@@ -3678,6 +3698,8 @@ void ___output_set_limit(struct s_assenv *ae,const int zelimit,const int extende
 		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"limit too high for current output!");
 		ae->stop=1;
 	}
+	/* bank will grow on demand */
+	if (limit>ae->memalloc[ae->activebank]) limit=ae->memalloc[ae->activebank];
 	ae->maxptr=limit;
 }
 
@@ -5660,6 +5682,10 @@ int __COUNTNOPS(struct s_assenv *ae,char *label1, char *label2, int didx)
 	char *newLabel1=NULL,*newLabel2=NULL;
 	int alloc1=0,alloc2=0;
 	int duree;
+	/* most of the time expressions are computed at the very end, so use the context of the expression */
+	int delayed=(didx>0 && didx<ae->ie);
+	char *module=delayed?ae->expression[didx].module:ae->module;
+	int curnop=delayed?ae->expression[didx].nop:ae->nop;
 
 	// is there proximity label?
 	if (label1[0]=='.') {
@@ -5670,6 +5696,8 @@ int __COUNTNOPS(struct s_assenv *ae,char *label1, char *label2, int didx)
 				newLabel1=MemMalloc(strlen(label1)+1+ae->lastgloballabellen);
 				sprintf(newLabel1,"%s%s",ae->lastgloballabel,label1);
 				alloc1=1;
+			} else {
+				newLabel1=label1; // orphan proximity label
 			}
 		}
 	} else {
@@ -5683,6 +5711,8 @@ int __COUNTNOPS(struct s_assenv *ae,char *label1, char *label2, int didx)
 				newLabel2=MemMalloc(strlen(label2)+1+ae->lastgloballabellen);
 				sprintf(newLabel2,"%s%s",ae->lastgloballabel,label2);
 				alloc2=1;
+			} else {
+				newLabel2=label2; // orphan proximity label
 			}
 		}
 	} else {
@@ -5690,16 +5720,16 @@ int __COUNTNOPS(struct s_assenv *ae,char *label1, char *label2, int didx)
 	}
 
 	// first look for module label!                                        
-	if (ae->module) {
-		char *labelmodule1,*labelmodule2;
+	if (module) {
+		char *labelmodule1,*labelmodule2=NULL;
 
-		labelmodule1=MemMalloc(ae->modulen+2+strlen(newLabel1));
-		strcpy(labelmodule1,ae->module);
+		labelmodule1=MemMalloc(strlen(module)+2+strlen(newLabel1));
+		strcpy(labelmodule1,module);
 		strcat(labelmodule1,ae->module_separator);
 		strcat(labelmodule1,newLabel1);
 		if (strcmp(label2,"$")) {
-			labelmodule2=MemMalloc(ae->modulen+2+strlen(newLabel2));
-			strcpy(labelmodule2,ae->module);
+			labelmodule2=MemMalloc(strlen(module)+2+strlen(newLabel2));
+			strcpy(labelmodule2,module);
 			strcat(labelmodule2,ae->module_separator);
 			strcat(labelmodule2,newLabel2);
 			secondlabel=SearchLabel(ae,labelmodule2,GetCRC(labelmodule2));
@@ -5707,7 +5737,7 @@ int __COUNTNOPS(struct s_assenv *ae,char *label1, char *label2, int didx)
 
 		firstlabel=SearchLabel(ae,labelmodule1,GetCRC(labelmodule1));
 		MemFree(labelmodule1);
-		MemFree(labelmodule2);
+		if (labelmodule2) MemFree(labelmodule2);
 	}
 	if (!firstlabel) {
 		// seconde chance au tirage (typical case is label with module specified)
@@ -5724,7 +5754,7 @@ int __COUNTNOPS(struct s_assenv *ae,char *label1, char *label2, int didx)
 		return 0;
 	}
 	if (!strcmp(label2,"$")) {
-		duree=ae->nop-firstlabel->nop;
+		duree=curnop-firstlabel->nop;
 	} else {
 		if (!secondlabel) {
 			MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"COUNTNOPS second label not known [%s]\n",label2);
@@ -8691,8 +8721,75 @@ void ExpressionSetDicoVar(struct s_assenv *ae,const char *name, const double v, 
 		MemFree(curdic.name);
 		return;
 	}
+	if (SearchAlias(ae,curdic.crc,curdic.name)) {
+		MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"cannot create variable [%s] as there is already an alias with the same name\n",name);
+		MemFree(curdic.name);
+		return;
+	}
 #endif
 	InsertDicoToTree(ae,&curdic);
+}
+
+int InsertLabelToTree(struct s_assenv *ae, const struct s_label *label);
+
+/*
+	EquAnchorDollar
+
+	as soon as there is a crunched section, following addresses may still move until the very end, so $ cannot be
+	frozen in an alias. It must not stay as is either, or it would be computed where the alias is used!
+	=> replace $ with a hidden label, this one will be relocated like any other label
+*/
+char *EquAnchorDollar(struct s_assenv *ae, char *zexp)
+{
+	#undef FUNC
+	#define FUNC "EquAnchorDollar"
+
+	struct s_label curlabel={0};
+	char hidden[32]={0};
+	int i,lhid=0;
+	char quote=0;
+
+	for (i=0;zexp[i];i++) {
+		if (quote) {
+			if (zexp[i]==quote) quote=0;
+			continue;
+		}
+		if (zexp[i]=='\'' || zexp[i]=='"') {
+			quote=zexp[i];
+			continue;
+		}
+		if (zexp[i]!='$') continue;
+		/* neither $$, $FF, nor {BANK}$ */
+		if (ae->AutomateExpressionValidChar[((int)zexp[i+1])&0xFF] || (i && ae->AutomateExpressionValidChar[((int)zexp[i-1])&0xFF])) {
+			while (ae->AutomateExpressionValidChar[((int)zexp[i+1])&0xFF]) i++;
+			continue;
+		}
+		if (!lhid) {
+			sprintf(hidden,"EQD%dOX",ae->il);
+			lhid=strlen(hidden);
+			curlabel.name=TxtStrDup(hidden);
+			curlabel.crc=GetCRC(curlabel.name);
+			curlabel.ptr=ae->codeadr;
+			curlabel.ibank=ae->activebank;
+			curlabel.iorgzone=ae->io-1;
+			curlabel.lz=ae->lz;
+			curlabel.relocatable=ae->relocblockactive?1:0;
+			curlabel.fileidx=ae->wl[ae->idx].ifile;
+			curlabel.fileline=ae->wl[ae->idx].l;
+			curlabel.backidx=ae->il;
+			curlabel.nop=ae->nop;
+			if (InsertLabelToTree(ae,&curlabel)) {
+				ObjectArrayAddDynamicValueConcat((void **)&ae->label,&ae->il,&ae->ml,&curlabel,sizeof(curlabel));
+			} else {
+				MemFree(curlabel.name); // cannot happen, il is unique
+			}
+		}
+		zexp=MemRealloc(zexp,strlen(zexp)+lhid);
+		MemMove(zexp+i+lhid,zexp+i+1,strlen(zexp+i+1)+1);
+		memcpy(zexp+i,hidden,lhid);
+		i+=lhid-1;
+	}
+	return zexp;
 }
 
 double ComputeExpression(struct s_assenv *ae,char *expr, const int ptr, const int didx, const int expected_eval)
@@ -8777,6 +8874,7 @@ printf("MakeAlias (2) EXPR=[%s EQU %s]\n",expr,ptr_exp2);
 #endif
 				curalias.translation=MemMalloc(strlen(ptr_exp2)+1+2);
 				sprintf(curalias.translation,"(%s)",ptr_exp2);
+				if (ae->ilz) curalias.translation=EquAnchorDollar(ae,curalias.translation);
 #if TRACE_COMPUTE_EXPRESSION
 printf("MakeAlias (3) EXPR=[%s EQU %s]\n",expr,ptr_exp2);
 printf("alias translation [%s] -> ",curalias.translation);fflush(stdout);
@@ -9531,6 +9629,7 @@ void PushExpression(struct s_assenv *ae,const int iw,const enum e_expression zet
 		curexp.wptr=ae->outputadr;
 		curexp.wcodeadr = ae->codeadr; // true runtime address of the value, before any "$" hack adjustment below
 		curexp.relocblock = ae->relocblockactive?1:0;
+		curexp.nop=ae->nop;
 		curexp.relocdollar = strchr(ae->wl[iw].w,'$')?1:0; // capture before ExpressionFastTranslate replaces "$" with a literal number below
 		curexp.zetype=zetype;
 		curexp.ibank=ae->activebank;
@@ -9616,49 +9715,11 @@ void PushExpression(struct s_assenv *ae,const int iw,const enum e_expression zet
 			default:break;
 		}
 
-		if (ae->outputadr<=ae->maxptr) {  // = compare because done AFTER simili value assignment
-			ObjectArrayAddDynamicValueConcat((void **)&ae->expression,&ae->ie,&ae->me,&curexp,sizeof(curexp));
-		} else {
-			int requested_block;
-			int i,iscrunched=0;
-
-			for (i=ae->ilz-1;i>=0;i--) {
-				if (ae->lzsection[i].ibank==ae->activebank) {
-					iscrunched=1;
-					break;
-				}
-			}
-			if (!iscrunched && !ae->extended) {
-				MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"output exceed limit %04X\n",ae->maxptr);
-				___output=___internal_output_disabled;
-				ae->stop=1;
-				return;
-			}
-#if 0
-			if (!iscrunched) {
-				/* to avoid double error message */
-				if (!ae->stop) MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"(PushExpr) output exceed limit %04X\n",ae->maxptr); else MaxError(ae);
-				ae->stop=1;
-				return;
-			}
-#endif
-			if (iscrunched)
-			if (ae->maxptr&0xFFFF) {
-				rasm_printf(ae,KWARNING"Warning: Specific limits are not applied when using crunched sections, cause memory blocks are moved unpredictably\n");
-				if (ae->erronwarn) MaxError(ae);
-			}
-
-#if TRACE_LZ
-	printf("**output exceed limit** (PushExpr) extending memory space\n");
-#endif
-	if (!iscrunched) rasm_printf(ae,KWARNING"[%s:%d] Warning: physical output overflow 64k\n",GetCurrentFile(ae),ae->wl[ae->idx].l);
-
-			requested_block=ae->outputadr>>16;
-			ae->mem[ae->activebank]=MemRealloc(ae->mem[ae->activebank],(requested_block+1)*65536);
-			ae->maxptr=(requested_block+1)*65536;
-			// eventually write expression ^_^
-			ObjectArrayAddDynamicValueConcat((void **)&ae->expression,&ae->ie,&ae->me,&curexp,sizeof(curexp));
+		if (ae->outputadr>ae->maxptr) {  // no equal in compare because done AFTER simili value assignment
+			if (!___extend_bank(ae,ae->outputadr)) return;
 		}
+		// eventually write expression ^_^
+		ObjectArrayAddDynamicValueConcat((void **)&ae->expression,&ae->ie,&ae->me,&curexp,sizeof(curexp));
 	} else {
 		switch (zetype) {
 			case E_EXPRESSION_J8:
@@ -19473,6 +19534,7 @@ void ___new_memory_space(struct s_assenv *ae)
 	memset(mem,0,65536);
 	ObjectArrayAddDynamicValueConcat((void**)&ae->mem,&ae->nbbank,&ae->maxbank,&mem,sizeof(mem));
 	IntArrayAddDynamicValueConcat(&ae->memsize,&ae->nbmemsize,&ae->maxmemsize,65536);
+	IntArrayAddDynamicValueConcat(&ae->memalloc,&ae->nbmemalloc,&ae->maxmemalloc,65536);
 	ae->activebank=ae->nbbank-1; ae->maxptr=ae->memsize[ae->activebank]; // inseparable
 
 	orgzone.extended=ae->extended; // if we are in an extended schema
@@ -19553,6 +19615,8 @@ void __REBANK(struct s_assenv *ae) {
 	}
 }
 void __BANK(struct s_assenv *ae) {
+	int ibank;
+
 	if (ae->getstruct==1) {
 		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"You cannot change BANK inside a structure declaration\n");
 		return;
@@ -19580,38 +19644,39 @@ void __BANK(struct s_assenv *ae) {
 				return;
 			}
 			/* switch to next bank! */
-			ae->lastbank=ae->activebank; // track last bank used
-			ae->activebank++;
+			ibank=ae->activebank+1;
 		} else {
 			//ExpressionFastTranslate(ae,&ae->wl[ae->idx+1].w,0);
-			ae->lastbank=ae->activebank; // track last bank used
-			ae->activebank=RoundComputeExpression(ae,ae->wl[ae->idx+1].w,ae->codeadr,0,0); ae->maxptr=ae->memsize[ae->activebank]; // inseparable
+			ibank=RoundComputeExpression(ae,ae->wl[ae->idx+1].w,ae->codeadr,0,0);
 		}
+		/* control bank number BEFORE using it */
+		if (ae->forcecpr && (ibank<0 || ibank>31) && !ae->extendedCPR) {
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 31 in cartridge mode\n");
+			FreeAssenv(ae);
+			exit(2);
+		} else if (ae->extendedCPR && (ibank<0 || ibank>256)) {
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 256 in extended cartridge mode\n");
+			FreeAssenv(ae);
+			exit(2);
+		} else if (ae->forcezx && (ibank<0 || ibank>7)) {
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 7 in ZX Spectrum mode\n");
+			FreeAssenv(ae);
+			exit(2);
+		} else if (ae->forceROM && (ibank<0 || ibank>=256)) {
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 255 in ROM mode\n");
+			FreeAssenv(ae);
+			exit(2);
+		} else if (ae->forcesnapshot && (ibank<0 || ibank>=260)) {
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 259 in snapshot mode\n");
+			FreeAssenv(ae);
+			exit(2);
+		}
+		ae->lastbank=ae->activebank; // track last bank used
+		ae->activebank=ibank; ae->maxptr=ae->memsize[ae->activebank]; // inseparable
 		// go dynamic :)
 		if (!ae->mem[ae->activebank]) {
 			ae->mem[ae->activebank]=MemMalloc(65536);
 			memset(ae->mem[ae->activebank],0,65536);
-		}
-		if (ae->forcecpr && (ae->activebank<0 || ae->activebank>31) && !ae->extendedCPR) {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 31 in cartridge mode\n");
-			FreeAssenv(ae);
-			exit(2);
-		} else if (ae->extendedCPR && (ae->activebank<0 || ae->activebank>256) && !ae->extendedCPR) {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 256 in extended cartridge mode\n");
-			FreeAssenv(ae);
-			exit(2);
-		} else if (ae->forcezx && (ae->activebank<0 || ae->activebank>7)) {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 7 in ZX Spectrum mode\n");
-			FreeAssenv(ae);
-			exit(2);
-		} else if (ae->forceROM && (ae->activebank<0 || ae->activebank>=256)) {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 255 in ROM mode\n");
-			FreeAssenv(ae);
-			exit(2);
-		} else if (ae->forcesnapshot && (ae->activebank<0 || ae->activebank>=260)) {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank selection must be from 0 to 259 in snapshot mode\n");
-			FreeAssenv(ae);
-			exit(2);
 		}
 		/* bankset control */
 		if (ae->forcesnapshot && ae->bankset[ae->activebank>>2]) {
@@ -19679,6 +19744,10 @@ void __ROMBANK(struct s_assenv *ae) {
 		} else {
 			//ExpressionFastTranslate(ae,&ae->wl[ae->idx+1].w,0);
 			rom_select=RoundComputeExpression(ae,ae->wl[ae->idx+1].w,ae->codeadr,0,0);
+			if (rom_select<0 || rom_select>255) {
+				MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"ROM selection must be from 0 to 255\n");
+				return;
+			}
 		}
 	} else {
 		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"usage is ROMBANK <rom number>\n");
@@ -19722,18 +19791,19 @@ void __BANKSET(struct s_assenv *ae) {
 	
 	if (ae->wl[ae->idx+1].t!=2) {
 		//ExpressionFastTranslate(ae,&ae->wl[ae->idx+1].w,0);
+		ibank=RoundComputeExpression(ae,ae->wl[ae->idx+1].w,ae->codeadr,0,0);
+		/* control bankset number BEFORE using it */
+		if (ibank<0 || ibank>=(BANK_MAX_NUMBER>>2)) {
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank set selection must be from 0 to 64 in snapshot mode\n");
+			FreeAssenv(ae);
+			exit(2);
+		}
 		ae->lastbank=ae->activebank; // track last bank used
-		ae->activebank=RoundComputeExpression(ae,ae->wl[ae->idx+1].w,ae->codeadr,0,0); // inseparable particulier (see next line)
-		ae->activebank*=4; ae->maxptr=ae->memsize[ae->activebank]; // inseparable
+		ae->activebank=ibank*4; ae->maxptr=ae->memsize[ae->activebank]; // inseparable
 		// go dynamic :)
 		if (!ae->mem[ae->activebank]) {
 			ae->mem[ae->activebank]=MemMalloc(65536);
 			memset(ae->mem[ae->activebank],0,65536);
-		}
-		if (ae->forcesnapshot && (ae->activebank<0 || ae->activebank>=260)) {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"FATAL - Bank set selection must be from 0 to 64 in snapshot mode\n");
-			FreeAssenv(ae);
-			exit(2);
 		}
 		/* control */
 		ibank=ae->activebank;
@@ -20251,7 +20321,8 @@ struct s_wordlist *__MACRO_EXECUTE(struct s_assenv *ae, const int imacro) {
 		}
 		ae->idx++;
 	} else {
-		if (!ae->macro[imacro].multiArg && nbparam!=ae->macro[imacro].nbparam) {
+		/* with multiple args, named parameters are still mandatory */
+		if (nbparam<ae->macro[imacro].nbparam || (!ae->macro[imacro].multiArg && nbparam!=ae->macro[imacro].nbparam)) {
 			lenparam=1; // macro without parameters!
 			for (i=0;i<ae->macro[imacro].nbparam;i++) {
 				lenparam+=strlen(ae->macro[imacro].param[i])+3;
@@ -20263,7 +20334,7 @@ struct s_wordlist *__MACRO_EXECUTE(struct s_assenv *ae, const int imacro) {
 				strcat(txtparamlist," ");
 			}
 
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"MACRO [%s] was defined with %d parameter%s %s\n",ae->macro[imacro].mnemo,ae->macro[imacro].nbparam,ae->macro[imacro].nbparam>1?"s":"",txtparamlist);
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"MACRO [%s] was defined with %s%d parameter%s %s\n",ae->macro[imacro].mnemo,ae->macro[imacro].multiArg?"at least ":"",ae->macro[imacro].nbparam,ae->macro[imacro].nbparam>1?"s":"",txtparamlist);
 			while (!ae->wl[ae->idx].t) {
 				ae->idx++;
 			}
@@ -20331,6 +20402,7 @@ struct s_wordlist *__MACRO_EXECUTE(struct s_assenv *ae, const int imacro) {
 			
 			/* update daddy macropos */
 			for (idad=0;idad<ae->imacropos-1;idad++) {
+				if (ae->macropos[idad].start>curmacropos.start) ae->macropos[idad].start+=ae->macro[imacro].nbword-1-nbparam-reload;
 				if (ae->macropos[idad].end>curmacropos.start) {
 					ae->macropos[idad].end+=ae->macro[imacro].nbword-1-nbparam-reload; /* coz la macro compte un mot! */
 				}
@@ -21378,13 +21450,11 @@ void ___internal_skip_loop_block(struct s_assenv *ae, const int eloopstyle) {
 		if (strcmp(ae->wl[cidx].w,"REPEAT")==0) {
 			if (ae->wl[cidx].t) {
 				IntArrayAddDynamicValueConcat(&loopstyle,&iloop,&mloop,E_LOOPSTYLE_REPEATUNTIL);
-			} else if (ae->wl[cidx+1].t) {
+			} else { // options (counter, start, step) are allowed
 				IntArrayAddDynamicValueConcat(&loopstyle,&iloop,&mloop,E_LOOPSTYLE_REPEATN);
-			} else {
-				MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"Invalid REPEAT syntax\n");
 			}
 		} else if (strcmp(ae->wl[cidx].w,"WHILE")==0) {
-			if (!ae->wl[cidx].t && ae->wl[cidx+1].t) {
+			if (!ae->wl[cidx].t) {
 				IntArrayAddDynamicValueConcat(&loopstyle,&iloop,&mloop,E_LOOPSTYLE_WHILE);
 			} else {
 				MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"Invalid WHILE syntax\n");
@@ -21440,7 +21510,7 @@ void __WHILE(struct s_assenv *ae) {
 				/* mais ne peut être un label ou un alias */
 				ExpressionSetDicoVar(ae,ae->wl[ae->idx+2].w,ae->repeat_start,0);
 				wvar=SearchDico(ae,ae->wl[ae->idx+2].w,crc);
-				wvar->used=1;
+				if (wvar) wvar->used=1; // NULL when there is already a label or an alias with this name
 			}
 			whilewend.whilevar=ae->wl[ae->idx+2].w;
 			whilewend.whilevarstruct=wvar;
@@ -21585,7 +21655,7 @@ void __REPEAT(struct s_assenv *ae) {
 					/* mais ne peut être un label ou un alias */
 					ExpressionSetDicoVar(ae,ae->wl[ae->idx].w,vstart,0);
 					rvar=SearchDico(ae,ae->wl[ae->idx].w,crc);
-					rvar->used=1;
+					if (rvar) rvar->used=1; // NULL when there is already a label or an alias with this name
 				}
 				currepeat.repeatvarstruct=rvar;
 				currepeat.repeatvar=ae->wl[ae->idx].w;
@@ -21813,7 +21883,9 @@ void __IFUSED(struct s_assenv *ae) {
 	}
 }
 void __IFNUSED(struct s_assenv *ae) {
+	int ii=ae->ii;
 	__IFUSED(ae);
+	if (ae->ii==ii) return; // syntax error, there is no new condition to invert
 	ae->ifthen[ae->ii-1].v=1-ae->ifthen[ae->ii-1].v;
 	ae->ifthen[ae->ii-1].type=E_IFTHEN_TYPE_IFNUSED;
 }
@@ -21832,7 +21904,9 @@ void __IFUSED_light(struct s_assenv *ae) {
 	}
 }
 void __IFNUSED_light(struct s_assenv *ae) {
+	int ii=ae->ii;
 	__IFUSED_light(ae);
+	if (ae->ii==ii) return; // syntax error, there is no new condition
 	ae->ifthen[ae->ii-1].type=E_IFTHEN_TYPE_IFNUSED;
 }
 
@@ -22381,9 +22455,9 @@ void __ORG(struct s_assenv *ae) {
 						break;
 					}
 				}
-				/* LIMIT ...,EXTENDED grows memsize[] past 64K for the active bank -- that's
-				   the explicit opt-in that allows outputadr (physical write position) to grow too */
-				if (!iscrunched && ae->memsize[ae->activebank]<=0x10000) {
+				/* LIMIT ...,EXTENDED only allows a big area to grow past 64K while writing (before crunching)
+				   this is not a way to address more than 64K, so an explicit ORG over there is always an error */
+				if (!iscrunched) {
 					ae->outputadr=0;
 					MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"cannot ORG outside memory!\n");
 				}
@@ -25807,25 +25881,67 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 #if TRACE_LZ
 		printf("Compute all EQU which are supposed to be statics!\n");
 #endif
-		if (ae->ilz) {
-			for (i=0;i<ae->ialias;i++) {
-				struct s_alias *curalias;
-				char alias_value[128];
-				double v;
-				// compute EQU defined in crunched sections
-				if (ae->alias[i].lz>=0) {
-					ae->idx=ae->alias[i].iw; // expression core hack
-					v=ComputeExpressionCore(ae,ae->alias[i].translation,ae->alias[i].ptr,0);
-					sprintf(alias_value,"%.8lf",v);
-					MemFree(ae->alias[i].translation);
-					ae->alias[i].translation=TxtStrDup(alias_value);
-					ae->alias[i].len=strlen(ae->alias[i].translation);
-					// update tree
-					curalias=SearchAlias(ae,ae->alias[i].crc,ae->alias[i].alias);
-					curalias->translation=ae->alias[i].translation;
-					curalias->len=ae->alias[i].len;
+		if (ae->ilz && ae->ialias) {
+			/* some labels are going to move when crunching: an alias is static only if its value
+			   does not depend on them (ex: size EQU end-start), else it must follow the labels.
+			   In order to know, compute each alias twice, with and without a fake move */
+			double *alias_value;
+			int *fakemove,*alias_error;
+			int bakstage=ae->stage;
+			unsigned int bakseed=FastRandSeed;
+
+			alias_value=MemMalloc(ae->ialias*sizeof(double));
+			alias_error=MemMalloc(ae->ialias*sizeof(int));
+			fakemove=MemMalloc((ae->il+1)*sizeof(int));
+			memset(fakemove,0,(ae->il+1)*sizeof(int));
+
+			/* same rules as the real relocation. Labels moving together must have the same fake move, others
+			   must not, so it depends on the last crunched section before the label (always odd, see lab&1) */
+			for (i=0;i<ae->ilz;i++) {
+				int zorg,morg;
+				if (!ae->lzsection[i].lzversion) continue;
+				zorg=morg=ae->lzsection[i].iorgzone;
+				while (morg+1<ae->io && ae->orgzone[morg+1].memstart==ae->orgzone[morg].memend && ae->orgzone[morg+1].ibank==ae->orgzone[morg].ibank) morg++;
+				for (j=ae->lzsection[i].iendlabel;j<ae->il && ae->label[j].iorgzone<=morg;j++) {
+					int inplace=ae->orgzone[ae->label[j].iorgzone].inplace;
+					if (ae->label[j].iorgzone==zorg || (ae->label[j].iorgzone>zorg && inplace)) fakemove[j]=4099+2*i+(inplace?0:2*ae->ilz);
 				}
 			}
+			ae->stage=2; // there is no scope control here, only values
+			for (i=0;i<ae->ialias;i++) {
+				alias_error[i]=ae->nberr;
+				ae->idx=ae->alias[i].iw; // expression core hack
+				alias_value[i]=ComputeExpressionCore(ae,ae->alias[i].translation,ae->alias[i].ptr,0);
+				alias_error[i]=ae->nberr-alias_error[i];
+			}
+			for (j=0;j<ae->il;j++) if (fakemove[j]) SearchLabel(ae,ae->label[j].name,ae->label[j].crc)->ptr+=fakemove[j];
+			FastRandSeed=bakseed; // RND must give the same values again
+			for (i=0;i<ae->ialias;i++) {
+				if (alias_error[i]) continue;
+				ae->idx=ae->alias[i].iw; // expression core hack
+				if (fabs(ComputeExpressionCore(ae,ae->alias[i].translation,ae->alias[i].ptr,0)-alias_value[i])>0.000001) {
+					alias_error[i]=1; // not static
+				}
+			}
+			for (j=0;j<ae->il;j++) if (fakemove[j]) SearchLabel(ae,ae->label[j].name,ae->label[j].crc)->ptr-=fakemove[j];
+			for (i=0;i<ae->ialias;i++) {
+				struct s_alias *curalias;
+				char alias_text[128];
+
+				if (alias_error[i]) continue;
+				snprintf(alias_text,sizeof(alias_text),"%.8lf",alias_value[i]);
+				MemFree(ae->alias[i].translation);
+				ae->alias[i].translation=TxtStrDup(alias_text);
+				ae->alias[i].len=strlen(ae->alias[i].translation);
+				// update tree
+				curalias=SearchAlias(ae,ae->alias[i].crc,ae->alias[i].alias);
+				curalias->translation=ae->alias[i].translation;
+				curalias->len=ae->alias[i].len;
+			}
+			ae->stage=bakstage;
+			MemFree(alias_value);
+			MemFree(alias_error);
+			MemFree(fakemove);
 		}
 #if TRACE_LZ
 		for (i=0;i<ae->ilz;i++) {
@@ -26102,6 +26218,13 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 		ae->idx=ae->poker[i].iend; /* exp hack */
 		//ExpressionFastTranslate(ae,&ae->wl[ae->idx].w,0);
 		iend=RoundComputeExpression(ae,ae->wl[ae->idx].w,0,0,0);
+
+		/* never read (or worse, cipher) outside the memory of the bank */
+		if (istart<0 || istart>=ae->memalloc[ae->poker[i].ibank] || iend<0 || iend>ae->memalloc[ae->poker[i].ibank]) {
+			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"%s range [%d-%d] is outside memory\n",
+				ae->poker[i].method<E_POKER_END?strpoker[ae->poker[i].method]:"???",istart,iend);
+			continue;
+		}
 
 		switch (ae->poker[i].method) {
 			case E_POKER_XOR8:
@@ -28634,6 +28757,7 @@ printf("init 3\n");
 		mem=NULL;
 		ObjectArrayAddDynamicValueConcat((void**)&ae->mem,&ae->nbbank,&ae->maxbank,&mem,sizeof(mem));
 		IntArrayAddDynamicValueConcat(&ae->memsize,&ae->nbmemsize,&ae->maxmemsize,65536);
+		IntArrayAddDynamicValueConcat(&ae->memalloc,&ae->nbmemalloc,&ae->maxmemalloc,65536);
 	}
 	ae->activebank=BANK_MAX_NUMBER; ae->maxptr=ae->memsize[ae->activebank]; // inseparable
 	ae->mem[ae->activebank]=MemMalloc(65536);
@@ -35835,7 +35959,6 @@ void Usage(int help)
 		printf("-Dvariable=value import value for variable\n");
 		printf(KLWHITE"COMPATIBILITY:\n"KNORMAL);
 		printf("-m               Maxam style calculations\n");
-		printf("-dams            Dams 'dot' label convention\n");
 		printf("-ass             AS80  behaviour mimic\n");
 		printf("-uz              UZ80  behaviour mimic\n");
 		printf("-pasmo           PASMO behaviour mimic\n");
