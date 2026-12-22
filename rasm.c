@@ -6812,7 +6812,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 						break;
 					} else
 					/* 0b binary value hack */
-					if (ae->computectx->varbuffer[minusptr+1]=='B' && (ae->computectx->varbuffer[minusptr+2]>='0' && ae->computectx->varbuffer[minusptr+2]<='1')) {
+					if (ae->computectx->varbuffer[minusptr+1]=='B' && ae->computectx->varbuffer[ivar-1]!='H' && (ae->computectx->varbuffer[minusptr+2]>='0' && ae->computectx->varbuffer[minusptr+2]<='1')) {
 						for (icheck=minusptr+3;ae->computectx->varbuffer[icheck];icheck++) {
 							if (ae->computectx->varbuffer[icheck]>='0' && ae->computectx->varbuffer[icheck]<='1') continue;
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid binary number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
@@ -6913,18 +6913,6 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 							}
 							curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,8);
 							break;
-						}
-						/* Intel hexa value hack */
-						if (ae->AutomateHexa[(int)ae->computectx->varbuffer[minusptr+0]&0xFF]) {
-							if (ae->computectx->varbuffer[ivar-1]=='H') {
-								for (icheck=minusptr;ae->computectx->varbuffer[icheck+1];icheck++) {
-									if (!ae->AutomateHexa[(int)ae->computectx->varbuffer[icheck]&0xFF]) break;
-								}
-								if (!ae->computectx->varbuffer[icheck+1]) {
-									curval=strtol(ae->computectx->varbuffer+minusptr,NULL,16);
-									break;
-								}
-							}
 						}
 					} else { // curlyflag
 						char *minivarbuffer;
@@ -31905,7 +31893,7 @@ struct s_autotest_keyword autotest_keyword[]={
 	{"nop : assert 0o45==37",0},
 	{"nop : assert @45==37",0},
 	{"nop : assert @45==0o45",0},
-	{"nop : assert 0xAA==AAh : assert #AA==0xAA",0},
+	{"nop : assert 0xAA==0AAh : assert #AA==0xAA",0},
 	{"nop : ld hl,%101010101010",0},
 	{"nop : ld hl,%101012101010",1},
 	{"nop : ld hl,101010101010b",0},
@@ -31920,7 +31908,7 @@ struct s_autotest_keyword autotest_keyword[]={
 	{"nop : ld hl,#21",0},
 	{"nop : ld hl,11h : assert 11h==0x11",0}, // try suffix confusion
 	{"nop : ld hl,#FF",0},
-	{"nop : ld hl,FFh",0},
+	{"nop : ld hl,0FFh",0},{"nop : ld hl,FFh",1},{"nop : assert 0B1h==#B1 : assert 0B10h==#B10",0},{"nop : each=5 : a=each : assert a==5",0},{"org #4000 : beach nop : assert beach==#4000",0},
 	{"nop : ld hl,#GG",1},
 	{"nop : ld hl,0xGG",1},
 	{"nop : ld hl,GGh",1},
