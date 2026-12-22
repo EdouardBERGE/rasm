@@ -8905,12 +8905,21 @@ printf("***********\n");
 								case '+':curdic->v+=v;ptr_exp[-1]='+';break;
 								case '-':curdic->v-=v;ptr_exp[-1]='-';break;
 								case '*':curdic->v*=v;ptr_exp[-1]='*';break;
-								case '/':curdic->v/=v;ptr_exp[-1]='/';break;
+								case '/':if (v==0) {
+										MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"division by zero (div) in expression  [%s]\n",expr);
+									 } else {
+										 curdic->v/=v;ptr_exp[-1]='/';break;
+									}
 								/* bit operations */
 								case '|':curdic->v=((int)curdic->v)|((int)v);ptr_exp[-1]='|';break;
 								case '&':curdic->v=((int)curdic->v)&((int)v);ptr_exp[-1]='&';break;
 								case '^':curdic->v=((int)curdic->v)^((int)v);ptr_exp[-1]='^';break;
-								case '%':curdic->v=((int)curdic->v)%((int)v);ptr_exp[-1]='%';break;
+								case '%':if (((int)v)==0) {
+										MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"division by zero (mod) in expression  [%s]\n",expr);
+									 } else {
+										 curdic->v=((int)curdic->v)%((int)v);ptr_exp[-1]='%';
+									 }
+									 break;
 								case ']':curdic->v=((int)curdic->v)>>((int)v);ptr_exp[-1]=']';
 									 if (v>31 || v<-31) {
 										if (!ae->nowarning) {
