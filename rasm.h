@@ -42,7 +42,7 @@ struct s_parameter {
 	int edskoverwrite;
 	int xpr;
 	float rough;
-	int as80,dams,pasmo;
+	int dams;
 	int v2,remu,export_rasmSymbolFile;
 	int warn_unused;
 	char *symbol_name;
@@ -66,6 +66,7 @@ struct s_parameter {
 	int macro_multi_line;
 	char *web_host;
 	unsigned short int web_port;
+	int macro_maxlevel;
 };
 
 struct s_debug_error {
