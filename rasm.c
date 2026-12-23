@@ -874,6 +874,8 @@ struct s_switchcase {
 	int refval;
 	int execute;
 	int casematch;
+	char *filename;
+	int line;
 };
 
 struct s_repeat_index {
@@ -920,6 +922,7 @@ struct s_macro {
 	int nbparam;
 	int multiArg;
 	int maxArg;
+	int empty; /* there is nothing to expand */
 };
 
 struct s_macro_position {
@@ -1305,7 +1308,7 @@ struct s_assenv {
 	/* expressions */
 	struct s_expression *expression;
 	int ie,me;
-	int maxam,as80,dams,pasmo,maxam_as80;  // compatibility flags
+	int maxam,dams;  // compatibility flags
 	float rough;
 	struct s_compute_core_data *computectx,ctx1,ctx2;
 	char *fastVarBuffer;
@@ -4558,6 +4561,24 @@ struct s_alias *SearchAliasInModule(struct s_assenv *ae, const char *module, con
 	if (!curalias) curalias=SearchAlias(ae,GetCRC(name),name);
 	return curalias;
 }
+/* a label or an alias of the module is always preferred to a global one */
+void SearchSymbolInModule(struct s_assenv *ae, const char *module, const char *name, struct s_label **curlabel, struct s_alias **curalias)
+{
+	#undef FUNC
+	#define FUNC "SearchSymbolInModule"
+
+	char *fullname;
+
+	*curlabel=NULL;
+	*curalias=NULL;
+	if (module) {
+		fullname=MakeModuleName(ae,module,name);
+		SearchSymbolInModule(ae,NULL,fullname,curlabel,curalias);
+		MemFree(fullname);
+		if (*curlabel || *curalias) return;
+	}
+	if ((*curlabel=SearchLabel(ae,name,GetCRC(name)))==NULL) *curalias=SearchAlias(ae,GetCRC(name),name);
+}
 /* struct instances, return -1 if not found */
 int SearchStructAliasInModule(struct s_assenv *ae, const char *module, const char *name)
 {
@@ -4662,6 +4683,35 @@ char *MakeLocalLabel(struct s_assenv *ae,const char *varbuffer, int *retdek)
 	}
 //printf("locallabel=[%s] (end)\n",locallabel);
 	return locallabel;
+}
+
+/* full name of a symbol: proximity and local labels depend on the current context. The caller must free the result */
+char *MakeSymbolName(struct s_assenv *ae, const char *name)
+{
+	#undef FUNC
+	#define FUNC "MakeSymbolName"
+
+	if (name[0]=='@' || (name[0]=='.' && !ae->dams)) return MakeLocalLabel(ae,name,NULL);
+	return TxtStrDup(name);
+}
+
+/* IFUSED needs to know the symbols used by the expressions which are not computed yet */
+void AddUsedSymbol(struct s_assenv *ae, const char *name)
+{
+	#undef FUNC
+	#define FUNC "AddUsedSymbol"
+
+	char *symbolname,*fullname;
+
+	symbolname=MakeSymbolName(ae,name);
+	InsertUsedToTree(ae,symbolname,GetCRC(symbolname));
+	/* the symbol may belong to the module */
+	if (ae->module && symbolname[0]!='@') {
+		fullname=MakeModuleName(ae,ae->module,symbolname);
+		InsertUsedToTree(ae,fullname,GetCRC(fullname));
+		MemFree(fullname);
+	}
+	MemFree(symbolname);
 }
 
 char *TradExpression(const char *zexp)
@@ -7221,6 +7271,17 @@ if (didx>0 && didx<ae->ie) {
 
 
 
+/* an alias of the module is used rather than a global label declared later with the same name */
+if (curlabel && !bank) {
+	const char *curmodule=didx>0 && didx<ae->ie?ae->expression[didx].module:ae->module;
+	if (curmodule && strcmp(curlabel->name,ae->computectx->varbuffer+minusptr)==0) {
+		struct s_label *modulelabel;
+		struct s_alias *modulealias;
+		SearchSymbolInModule(ae,curmodule,ae->computectx->varbuffer+minusptr,&modulelabel,&modulealias);
+		if (modulealias) curlabel=NULL;
+	}
+}
+
 								if (curlabel) {
 									curlabel->used=1;
 									if (ae->stage<2) {
@@ -7856,9 +7917,8 @@ printf("=== STACK EXECUTION ===\n");
 	/********************************************
 	        E X E C U T E        S T A C K
 	********************************************/
-	if (ae->maxam_as80) {
-		int workinterval;
-		if (ae->as80) workinterval=0xFFFFFFFF; else workinterval=0xFFFF;
+	if (ae->maxam) {
+		int workinterval=0xFFFF;
 		if (maccu<=nbcomputestack) {
 			maccu=16+nbcomputestack;
 			accu=MemRealloc(accu,sizeof(double)*maccu);
@@ -8913,6 +8973,11 @@ printf("MakeAlias (2) EXPR=[%s EQU %s]\n",expr,ptr_exp2);
                         if (curalias.alias[0]!='@' && ae->module && ae->modulen) {
                                 char *newaliasname;
 
+				if (SearchLabel(ae,curalias.alias,GetCRC(curalias.alias))) {
+					MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"cannot create alias [%s] in module [%s] as there is already a global label with the same name\n",curalias.alias,ae->module);
+				} else if (SearchAlias(ae,GetCRC(curalias.alias),curalias.alias)) {
+					MakeError(ae,ae->idx,GetCurrentFile(ae),GetExpLine(ae,0),"cannot create alias [%s] in module [%s] as there is already a global alias with the same name\n",curalias.alias,ae->module);
+				}
                                 newaliasname=MemMalloc(strlen(curalias.alias)+ae->modulen+2);
                                 strcpy(newaliasname,ae->module);
                                 strcat(newaliasname,ae->module_separator);
@@ -9168,6 +9233,7 @@ void ExpressionFastTranslate(struct s_assenv *ae, char **ptr_expr, const int ful
 	static int *recurse=NULL;
 	static int maxrecurse=0;
 	int irecurse=0,tail;
+	int globaltail=-1,modulelabel; /* >=0 when parsing the text of a global alias */
 	int incountnops=0;
 
 	//StateMachineResizeBuffer(&varbuffer,128,&maxivar);
@@ -9458,6 +9524,9 @@ printf("ExpressionFastTranslate (full) -> replace var (%s=%0.1lf)\n",varbuffer,v
 			/* non trouve on cherche dans les alias avec la priorités aux modules */
 			if (!found_replace) {
 
+				tail=strlen(expr)-startvar-ivar;
+				if (tail<=globaltail) globaltail=-1; /* end of the global alias */
+				modulelabel=0;
 				if (ae->module) {
 					char *dblvarbuffer;
 // handle module!!!
@@ -9470,19 +9539,21 @@ printf("ExpressionFastTranslate SearchAlias inside module => varbuffer=[%s]\n",v
 					strcat(dblvarbuffer,ae->module_separator);
 					strcat(dblvarbuffer,varbuffer);
 					curalias=SearchAlias(ae,GetCRC(dblvarbuffer),dblvarbuffer);
+					/* a label of the module hides the global alias, except in the text of a global alias */
+					if (!curalias && globaltail<0 && SearchLabel(ae,dblvarbuffer,GetCRC(dblvarbuffer))) modulelabel=1;
 					MemFree(dblvarbuffer);
 				} else {
 					curalias=NULL;
 				}
 
-				if (curalias || (curalias=SearchAlias(ae,crc,varbuffer))) {
+				if (curalias || (!modulelabel && (curalias=SearchAlias(ae,crc,varbuffer)))) {
 					curalias->used=1;
+					if (ae->module && globaltail<0 && strcmp(curalias->alias,varbuffer)==0) globaltail=tail;
 					newlen=curalias->len;
 					lenw=strlen(expr);
 					/* infinite replacement check: replaced text is parsed again, so we are still inside a previous
 					   alias as long as there is more text on the right than after this one. There cannot be more
 					   nested aliases than existing ones */
-					tail=lenw-startvar-ivar;
 					while (irecurse && recurse[irecurse-1]>=tail) irecurse--;
 					IntArrayAddDynamicValueConcat(&recurse,&irecurse,&maxrecurse,tail);
 					if (irecurse>ae->ialias+1) {
@@ -9507,6 +9578,11 @@ printf("ExpressionFastTranslate SearchAlias inside module => varbuffer=[%s]\n",v
 				}
 			}
 			if (!found_replace) {
+				/* unknown symbol -> add to used symbol pool, {SIZEOF} does not use the address of the symbol */
+				if (strncmp(varbuffer,"{BANK}",6)==0 || strncmp(varbuffer,"{PAGE}",6)==0) tagoffset=6; else
+				if (strncmp(varbuffer,"{PAGESET}",9)==0) tagoffset=9; else tagoffset=0;
+				if (ae->AutomateValidLabelFirst[varbuffer[tagoffset]&0xFF]) AddUsedSymbol(ae,varbuffer+tagoffset);
+
 				/* non trouve c'est peut-etre un label ou un alias local - mais pas de l'octal */
 				if (fullreplace) {
 				if (varbuffer[0]=='@' && (varbuffer[1]<'0' || varbuffer[1]>'9')) {
@@ -9604,7 +9680,7 @@ printf("exprout=[%s]\n",expr);
 						if (zepoint) {
 							/* far proximity access */
 							int suffixlen,dotpos;
-							dotpos=(zepoint-varbuffer);
+							dotpos=(zepoint-varbuffer-tagoffset);
 							suffixlen=lenbuf-dotpos;
 		//printf("prox [%s] => ",expr);
 							MemMove(expr+startvar+dotpos+dek,expr+startvar+dotpos,rlen+suffixlen);
@@ -9692,11 +9768,6 @@ printf("exprout=[%s]\n",expr);
 						found_replace=1;
 					}
 				}
-			}
-			
-			/* unknown symbol -> add to used symbol pool */
-			if (!found_replace && ae->AutomateValidLabelFirst[varbuffer[0]&0xFF]) {
-				InsertUsedToTree(ae,varbuffer,crc);
 			}
 		}
 		ivar=0;
@@ -11148,6 +11219,10 @@ printf("PUSH Orphan PROXIMITY label that cannot be exported [%s]->[%s]\n",ae->wl
 			if (curlabel.name[0]!='@' && ae->module && ae->modulen) {
 				char *newlabelname;
 
+				if (SearchAlias(ae,curlabel.crc,curlabel.name)) {
+					MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"cannot create label [%s] in module [%s] as there is already a global alias with the same name\n",curlabel.name,ae->module);
+					return;
+				}
 				newlabelname=MemMalloc(strlen(curlabel.name)+ae->modulen+2);
 				strcpy(newlabelname,ae->module);
 				strcat(newlabelname,ae->module_separator);
@@ -14332,74 +14407,6 @@ void _DEFI_struct(struct s_assenv *ae) {
 	}
 }
 
-void _DEFB_as80(struct s_assenv *ae) {
-	int i,tquote;
-	int modadr=0;
-
-	if (!ae->wl[ae->idx].t) {
-		do {
-			ae->idx++;
-			if ((tquote=StringIsQuote(ae->wl[ae->idx].w))!=0) {
-				i=1;
-				while (ae->wl[ae->idx].w[i] && ae->wl[ae->idx].w[i]!=tquote) {
-					if (ae->wl[ae->idx].w[i]=='\\') i++;
-					/* charset conversion on the fly */
-					___output(ae,ae->charset[(unsigned int)ae->wl[ae->idx].w[i]&0xFF]);
-					ae->nop+=1;
-					ae->codeadr--;modadr++;
-					i++;
-				}
-			} else {
-				PushExpression(ae,ae->idx,E_EXPRESSION_0V8);
-				ae->codeadr--;modadr++;
-				ae->nop+=1;
-			}
-		} while (ae->wl[ae->idx].t==0);
-		ae->codeadr+=modadr;
-	} else {
-		if (ae->getstruct) {
-			___output(ae,0);
-		} else {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"DEFB needs one or more parameters\n");
-		}
-	}
-}
-
-void _DEFW_as80(struct s_assenv *ae) {
-	int modadr=0;
-	if (!ae->wl[ae->idx].t) {
-		do {
-			ae->idx++;
-			PushExpression(ae,ae->idx,E_EXPRESSION_0V16);
-			ae->codeadr-=2;modadr+=2;
-		} while (ae->wl[ae->idx].t==0);
-		ae->codeadr+=modadr;
-	} else {
-		if (ae->getstruct) {
-			___output(ae,0);___output(ae,0);
-		} else {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"DEFW needs one or more parameters\n");
-		}
-	}
-}
-
-void _DEFI_as80(struct s_assenv *ae) {
-	int modadr=0;
-	if (!ae->wl[ae->idx].t) {
-		do {
-			ae->idx++;
-			PushExpression(ae,ae->idx,E_EXPRESSION_0V32);
-			ae->codeadr-=4;modadr+=4;
-		} while (ae->wl[ae->idx].t==0);
-		ae->codeadr+=modadr;
-	} else {
-		if (ae->getstruct) {
-			___output(ae,0);___output(ae,0);___output(ae,0);___output(ae,0);
-		} else {
-			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"DEFI needs one or more parameters\n");
-		}
-	}
-}
 #if 0
 void _DEFSTR(struct s_assenv *ae) {
 	int i,tquote;
@@ -18259,6 +18266,7 @@ static int ___RelocCountAtoms(struct s_assenv *ae, const char *module, const cha
 	int i=0,start,len,count=dollar_atom;
 	char buf[256];
 	struct s_label *lbl;
+	struct s_alias *ali;
 
 	while (expr[i]) {
 		if (ae->AutomateValidLabelFirst[(unsigned char)expr[i]]) {
@@ -18267,7 +18275,7 @@ static int ___RelocCountAtoms(struct s_assenv *ae, const char *module, const cha
 			while (ae->AutomateValidLabel[(unsigned char)expr[i]]) i++;
 			len=i-start; if (len>255) len=255;
 			memcpy(buf,expr+start,len); buf[len]=0;
-			lbl=SearchLabelInModule(ae,module,buf);
+			SearchSymbolInModule(ae,module,buf,&lbl,&ali);
 			if (lbl && lbl->relocatable) count++;
 		} else {
 			i++;
@@ -18289,6 +18297,7 @@ static int ___RelocNetZero(struct s_assenv *ae, const char *module, const char *
 	int i=0,start,len;
 	char buf[256];
 	struct s_label *lbl;
+	struct s_alias *ali;
 	int depth=0;
 	int signstack[64];
 	int relocstack[64]; /* did this parenthesis level contain a relocatable atom (directly or via a nested group)? */
@@ -18331,7 +18340,7 @@ static int ___RelocNetZero(struct s_assenv *ae, const char *module, const char *
 			while (ae->AutomateValidLabel[(unsigned char)expr[i]]) i++;
 			len=i-start; if (len>255) len=255;
 			memcpy(buf,expr+start,len); buf[len]=0;
-			lbl=SearchLabelInModule(ae,module,buf);
+			SearchSymbolInModule(ae,module,buf,&lbl,&ali);
 			if (lbl && lbl->relocatable) {
 				netsum+=cursign;
 				relocstack[depth]=1;
@@ -18610,14 +18619,15 @@ void __internal_EXPORT(struct s_assenv *ae, int exportval) {
 		}
 		crc=GetCRC(localname);
 
-		if ((curlabel=SearchLabelInModule(ae,ae->module,localname))!=NULL) {
+		SearchSymbolInModule(ae,ae->module,localname,&curlabel,&curalias);
+		if (curlabel) {
 			curlabel->autorise_export=exportval;
 			ae->label[curlabel->backidx].autorise_export=exportval;
 		} else {
 			if ((curdic=SearchDico(ae,ae->wl[ae->idx].w,crc))!=NULL) {
 				curdic->autorise_export=exportval;
 			} else {
-				if ((curalias=SearchAliasInModule(ae,ae->module,ae->wl[ae->idx].w))) {
+				if (curalias) {
 					curalias->autorise_export=exportval;
 				} else {
 					MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"(E)NOEXPORT did not found [%s] in variables, labels or aliases\n",ae->wl[ae->idx].w);
@@ -20239,11 +20249,7 @@ void __MACRO(struct s_assenv *ae) {
 				} else {
 					/* on prepare les parametres au remplacement */
 					zeparam=MemMalloc(strlen(ae->wl[idx].w)+3);
-					if (ae->as80) {
-						sprintf(zeparam,"%s",ae->wl[idx].w);
-					} else {
-						sprintf(zeparam,"{%s}",ae->wl[idx].w);
-					}
+					sprintf(zeparam,"{%s}",ae->wl[idx].w);
 					curmacro.nbparam++;
 					curmacro.param=MemRealloc(curmacro.param,curmacro.nbparam*sizeof(char **));
 					curmacro.param[curmacro.nbparam-1]=zeparam;
@@ -20265,6 +20271,7 @@ void __MACRO(struct s_assenv *ae) {
 		if (ae->wl[idx].t==2) {
 			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"Macro was not closed\n");
 		}
+		if (!curmacro.nbword) curmacro.empty=1;
 
 		for (i=0;i<curmacro.nbword;i++) {
 			char *startCHR;
@@ -20288,16 +20295,14 @@ void __MACRO(struct s_assenv *ae) {
 				IntArrayAddDynamicValueConcat(&curmacro.replaceidx,&curmacro.nbreplace,&curmacro.maxreplace,i);
 				// try to maxArg!
 				if (curmacro.multiArg) {
-					startCHR++;
-					if (isdigit(*startCHR)) {
-						int curIndex;
-
-						// is there a substitution?
-						if (strchr(startCHR,'|')<strchr(startCHR,'}')) {
-							curIndex=atoi(startCHR);
+					int curIndex;
+					do {
+						startCHR++;
+						if (isdigit((unsigned char)*startCHR)) {
+							curIndex=atoi(startCHR)+1; // {0} is the first parameter
 							if (curIndex>curmacro.maxArg) curmacro.maxArg=curIndex;
 						}
-					}
+					} while ((startCHR=strchr(startCHR,'{'))!=NULL);
 				}
 			}
 		}
@@ -20343,6 +20348,60 @@ void __MACRO(struct s_assenv *ae) {
 	}
 }
 
+/* replace every {#}, {n} and {n|=default} of a word. Replaced text is not parsed again */
+char *MacroExpandNumberedTags(struct s_assenv *ae, const int iw, char *word, const int nbparam, struct s_wordlist *param) {
+	#undef FUNC
+	#define FUNC "MacroExpandNumberedTags"
+
+	char *tag,*value,*endtag,*newword;
+	int idx=0,start,num,pidx;
+
+	while ((tag=strchr(word+idx,'{'))!=NULL) {
+		start=tag-word;
+		tag++;
+		value=endtag=NULL;
+		if (tag[0]=='#' && tag[1]=='}') {
+			endtag=tag+1;
+			value=MemMalloc(32);
+			sprintf(value,"%d",nbparam);
+		} else if (isdigit((unsigned char)tag[0])) {
+			num=atoi(tag);
+			for (pidx=1;isdigit((unsigned char)tag[pidx]);pidx++);
+			if (tag[pidx]=='}') {
+				/* absolute index */
+				endtag=tag+pidx;
+				if (num<nbparam) {
+					value=TxtStrDup(param[num].w);
+				} else {
+					MakeError(ae,iw,GetCurrentFile(ae),ae->wl[iw].l,"cannot map param %d as there was only %d in this MACRO call\n",num,nbparam);
+				}
+			} else if (tag[pidx]=='|' && tag[pidx+1]=='=' && (endtag=strchr(tag+pidx,'}'))!=NULL) {
+				/* absolute index + default value */
+				if (num<nbparam) {
+					value=TxtStrDup(param[num].w);
+				} else {
+					value=TxtStrDup(tag+pidx+2);
+					value[endtag-(tag+pidx+2)]=0;
+				}
+			} else {
+				MakeError(ae,iw,GetCurrentFile(ae),ae->wl[iw].l,"Looks like there is a wrong tag inside macro, expecting endmark '}' or '|=', not '%c'\n",tag[pidx]);
+			}
+		}
+		if (value) {
+			newword=MemMalloc(start+strlen(value)+strlen(endtag+1)+1);
+			memcpy(newword,word,start);
+			strcpy(newword+start,value);
+			strcat(newword+start,endtag+1);
+			idx=start+strlen(value);
+			MemFree(value);
+			MemFree(word);
+			word=newword;
+		} else {
+			idx=start+1;
+		}
+	}
+	return word;
+}
 struct s_wordlist *__MACRO_EXECUTE(struct s_assenv *ae, const int imacro) {
 	struct s_wordlist *cpybackup;
 	int nbparam=0,idx,i,j,k,idad;
@@ -20428,6 +20487,21 @@ struct s_wordlist *__MACRO_EXECUTE(struct s_assenv *ae, const int imacro) {
 			}
 			ae->idx++;
 		} else {
+			/* empty macro: nothing to expand, skip the call and leave everything untouched */
+			if (ae->macro[imacro].empty) {
+				if (!ae->nowarning) {
+					if (nbparam) {
+						rasm_printf(ae,KWARNING"[%s:%d] Warning: Empty macro, parameter(s) wont be eval\n",GetCurrentFile(ae),ae->wl[ae->idx].l);
+					} else {
+						rasm_printf(ae,KWARNING"[%s:%d] Warning: Empty macro\n",GetCurrentFile(ae),ae->wl[ae->idx].l);
+					}
+					if (ae->erronwarn) MaxError(ae);
+				}
+				while (!ae->wl[ae->idx].t) ae->idx++;
+				ae->idx++;
+				return ae->wl;
+			}
+
 			if (ae->macro[imacro].multiArg) {
 				if (nbparam>ae->macro[imacro].maxArg && nbparam>ae->macro[imacro].nbparam) {
 					if (!ae->nowarning) {
@@ -20534,69 +20608,10 @@ struct s_wordlist *__MACRO_EXECUTE(struct s_assenv *ae, const int imacro) {
 			idx=ae->idx;
 
 			if (ae->macro[imacro].multiArg) {
-				char *startCHR;
-				char paramNumber[32]={0};
-				char paramMap[32]={0};
-				int pidx,ptoCopy;
 				for (k=0;k<ae->macro[imacro].nbreplace;k++) {
 					j=idx+ae->macro[imacro].replaceidx[k];
 
-					// expand digits
-					startCHR=strchr(ae->wl[j].w,'{');
-					if (startCHR) {
-						startCHR++;
-						switch (*startCHR) {
-							case '#':
-								if (startCHR[1]=='}') {
-									if (!paramNumber[0]) sprintf(paramNumber,"%d",nbparam);
-									ae->wl[j].w=TxtReplace(ae->wl[j].w,"{#}",paramNumber,0);
-								}
-								break;
-							case '0': case '1': case '2': case '3': case '4':
-							case '5': case '6': case '7': case '8': case '9':
-									// enforce this is a single digit or digit+alternative
-									pidx=1;
-									while (isdigit(startCHR[pidx])) pidx++;
-									if (startCHR[pidx]=='}') {
-										// absolute index
-										ptoCopy=atoi(startCHR);
-										if (ptoCopy<nbparam) {
-											sprintf(paramMap,"{%d}",ptoCopy);
-											ae->wl[j].w=TxtReplace(ae->wl[j].w,paramMap,cpybackup[ptoCopy].w,0);
-										} else {
-											MakeError(ae,j,GetCurrentFile(ae),ae->wl[j].l,"cannot map param %d as there was only %d in this MACRO call\n",ptoCopy,nbparam); // spec
-										}
-									} else if (startCHR[pidx]=='|' && startCHR[pidx+1]=='=') {
-										char *fullParam;
-										int icp=0;
-										ptoCopy=atoi(startCHR);
-										while (startCHR[icp] && startCHR[icp]!='}') icp++;
-										icp+=3;
-										fullParam=MemMalloc(icp);
-										memcpy(fullParam,startCHR-1,icp-1);
-										fullParam[icp-1]=0;
-										// absolute+alternative
-										if (ptoCopy<nbparam) {
-											ae->wl[j].w=TxtReplace(ae->wl[j].w,fullParam,cpybackup[ptoCopy].w,0); // param exists
-											MemFree(fullParam);
-										} else {
-											char *endParam;
-											char *endStart;
-											endStart=strchr(fullParam,'='); // cannot be NULL
-											endParam=TxtStrDup(endStart+1);
-											if (endParam[0]) endParam[strlen(endParam)-1]=0; // no more '}' at the end
-											ae->wl[j].w=TxtReplace(ae->wl[j].w,fullParam,endParam,0);
-											MemFree(fullParam);
-											MemFree(endParam);
-										}
-									} else {
-										MakeError(ae,j,GetCurrentFile(ae),ae->wl[j].l,"Looks like there is a wrong tag inside macro, expecting endmark '}' or ':=', not '%c'\n",startCHR[pidx]); // spec
-									}
-								break;
-							default:break;
-						}
-
-					}
+					ae->wl[j].w=MacroExpandNumberedTags(ae,j,ae->wl[j].w,nbparam,cpybackup);
 					for (i=0;i<ae->macro[imacro].nbparam;i++) {
 						ae->wl[j].w=TxtReplace(ae->wl[j].w,ae->macro[imacro].param[i],cpybackup[i].w,0);
 					}
@@ -21920,15 +21935,17 @@ void __IF_light(struct s_assenv *ae) {
 /* test if a label or a variable where used before */
 void __IFUSED(struct s_assenv *ae) {
 	struct s_ifthen ifthen={0};
-	int rexpr,crc,lm=0;
+	int rexpr,crc;
 	struct s_label *curlabel;
 	struct s_alias *curalias;
 	struct s_expr_dico *curdico;
 	
 	if (!ae->wl[ae->idx].t && ae->wl[ae->idx+1].t==1) {
-		char *currentVar;
+		char *currentVar,*tagname;
 		int touched=0;
-		currentVar=TranslateTag(ae,TxtStrDup(ae->wl[ae->idx+1].w),&touched,1,E_TAGOPTION_REMOVESPACE);
+		tagname=TranslateTag(ae,TxtStrDup(ae->wl[ae->idx+1].w),&touched,1,E_TAGOPTION_REMOVESPACE);
+		currentVar=MakeSymbolName(ae,tagname);
+		MemFree(tagname);
 		crc=GetCRC(currentVar);
 		if (!ae->AutomateValidLabelFirst[((int)currentVar[0])&0xFF]) {
 			MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"IFUSED argument must be a variable, alias or a label\n");
@@ -21937,17 +21954,27 @@ void __IFUSED(struct s_assenv *ae) {
 		if ((curdico=SearchDico(ae,currentVar,crc))!=NULL) {
 			rexpr=curdico->used;
 		} else {
-			if (ae->module) lm=1;
-			if ((curlabel=SearchLabelInModule(ae,ae->module,currentVar))!=NULL) {
+			SearchSymbolInModule(ae,ae->module,currentVar,&curlabel,&curalias);
+			if (curlabel) {
 				rexpr=curlabel->used;
-			} else if ((curalias=SearchAliasInModule(ae,ae->module,currentVar))!=NULL) {
+			} else if (curalias) {
 				rexpr=curalias->used;
 			} else {
 				rexpr=0;
 			}
+			/* not declared yet => the name may be the one of a global symbol or another module */
+			if (!curlabel && !curalias) rexpr=SearchUsed(ae,currentVar,crc);
+			/* symbol of the module or not declared yet => look for its full name */
+			if (!rexpr && ae->module && ((!curlabel && !curalias) || strcmp(curlabel?curlabel->name:curalias->alias,currentVar))) {
+				char *fullname;
+				fullname=MakeModuleName(ae,ae->module,currentVar);
+				MemFree(currentVar);
+				currentVar=fullname;
+				crc=GetCRC(currentVar);
+			}
 		}
-		if (touched) MemFree(currentVar);
-		if (!rexpr && !lm) rexpr|=SearchUsed(ae,ae->wl[ae->idx+1].w,crc); // try again with unknown symbols except if a label was found inside the module
+		if (!rexpr) rexpr=SearchUsed(ae,currentVar,crc); // expressions using this symbol may not be computed yet
+		MemFree(currentVar);
 		ifthen.v=rexpr;
 		ifthen.filename=GetCurrentFile(ae);
 		ifthen.line=ae->wl[ae->idx].l;
@@ -21992,10 +22019,12 @@ void __IFDEF(struct s_assenv *ae) {
 	int rexpr,crc;
 	
 	if (!ae->wl[ae->idx].t && ae->wl[ae->idx+1].t==1) {
-		char *currentVar;
+		char *currentVar,*tagname;
 		int touched=0;
 		//glop
-		currentVar=TranslateTag(ae,TxtStrDup(ae->wl[ae->idx+1].w),&touched,1,E_TAGOPTION_REMOVESPACE);
+		tagname=TranslateTag(ae,TxtStrDup(ae->wl[ae->idx+1].w),&touched,1,E_TAGOPTION_REMOVESPACE);
+		currentVar=MakeSymbolName(ae,tagname);
+		MemFree(tagname);
 		crc=GetCRC(currentVar);
 
 		if ((SearchDico(ae,currentVar,crc))!=NULL) {
@@ -22011,7 +22040,7 @@ void __IFDEF(struct s_assenv *ae) {
 				rexpr=0;
 			}
 		}
-		if (touched) MemFree(currentVar);
+		MemFree(currentVar);
 
 		ifthen.v=rexpr;
 		ifthen.filename=GetCurrentFile(ae);
@@ -22042,10 +22071,12 @@ void __IFNDEF(struct s_assenv *ae) {
 	int rexpr,crc;
 	
 	if (!ae->wl[ae->idx].t && ae->wl[ae->idx+1].t==1) {
-		char *currentVar;
+		char *currentVar,*tagname;
 		int touched=0;
 		//glop
-		currentVar=TranslateTag(ae,TxtStrDup(ae->wl[ae->idx+1].w),&touched,1,E_TAGOPTION_REMOVESPACE);
+		tagname=TranslateTag(ae,TxtStrDup(ae->wl[ae->idx+1].w),&touched,1,E_TAGOPTION_REMOVESPACE);
+		currentVar=MakeSymbolName(ae,tagname);
+		MemFree(tagname);
 		crc=GetCRC(currentVar);
 		if ((SearchDico(ae,currentVar,crc))!=NULL) {
 			rexpr=0;
@@ -22060,7 +22091,7 @@ void __IFNDEF(struct s_assenv *ae) {
 				rexpr=1;
 			}
 		}
-		if (touched) MemFree(currentVar);
+		MemFree(currentVar);
 
 		ifthen.v=rexpr;
 		ifthen.filename=GetCurrentFile(ae);
@@ -22089,10 +22120,14 @@ void __IFNDEF_light(struct s_assenv *ae) {
 }
 
 void __UNDEF(struct s_assenv *ae) {
+	char *varname;
+	int touched=0;
 
 	if (!ae->wl[ae->idx].t && ae->wl[ae->idx+1].t==1) {
 		/* no error when the variable to UNDEF does not exist */
-		DelDico(ae,ae->wl[ae->idx+1].w,GetCRC(ae->wl[ae->idx+1].w));
+		varname=TranslateTag(ae,TxtStrDup(ae->wl[ae->idx+1].w),&touched,1,E_TAGOPTION_REMOVESPACE);
+		DelDico(ae,varname,GetCRC(varname));
+		MemFree(varname);
 		ae->idx++;
 	} else {
 		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"syntax is UNDEF <variable>\n");
@@ -22108,6 +22143,8 @@ void __SWITCH(struct s_assenv *ae) {
 		/* switch store the value */
 		//ExpressionFastTranslate(ae,&ae->wl[ae->idx+1].w,0);
 		curswitch.refval=RoundComputeExpression(ae,ae->wl[ae->idx+1].w,ae->codeadr,0,1);
+		curswitch.filename=GetCurrentFile(ae);
+		curswitch.line=ae->wl[ae->idx].l;
 		ObjectArrayAddDynamicValueConcat((void**)&ae->switchcase,&ae->isw,&ae->msw,&curswitch,sizeof(curswitch));
 		ae->idx++;
 	} else {
@@ -22167,6 +22204,8 @@ void __SWITCH_light(struct s_assenv *ae) {
 		/* shadow execution */
 		curswitch.refval=0;
 		curswitch.execute=0;
+		curswitch.filename=GetCurrentFile(ae);
+		curswitch.line=ae->wl[ae->idx].l;
 		ObjectArrayAddDynamicValueConcat((void**)&ae->switchcase,&ae->isw,&ae->msw,&curswitch,sizeof(curswitch));
 		ae->idx++;
 	} else {
@@ -22712,6 +22751,11 @@ printf("prefix=[%s] lngprefix=%d start=%d increment=%d\n",prefix,lngprefix,start
 			/* handle module prefix */
 			if (ae->module && ae->modulen) {
 				char *newaliasname;
+				if (SearchLabel(ae,curalias.alias,GetCRC(curalias.alias))) {
+					MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"ENUM cannot create alias [%s] in module [%s] as there is already a global label with the same name\n",curalias.alias,ae->module);
+				} else if (SearchAlias(ae,GetCRC(curalias.alias),curalias.alias)) {
+					MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"ENUM cannot create alias [%s] in module [%s] as there is already a global alias with the same name\n",curalias.alias,ae->module);
+				}
 				newaliasname=MakeModuleName(ae,ae->module,curalias.alias);
 				MemFree(curalias.alias);
 				curalias.alias=newaliasname;
@@ -22754,6 +22798,33 @@ printf("prefix=[%s] lngprefix=%d start=%d increment=%d\n",prefix,lngprefix,start
 		ae->idx++;
 	}
 
+}
+/* compute and output right now the value of a field, return 0 if the size of the field does not match with an expression */
+int OutputStructValue(struct s_assenv *ae, const int iw, struct s_rasmstructfield *field) {
+	#undef FUNC
+	#define FUNC "OutputStructValue"
+
+	unsigned char *rc;
+	long long v;
+	double d;
+	int i;
+
+	switch (field->size) {
+		case 1:
+		case 2:
+		case 4:
+			v=floor(ComputeExpressionCore(ae,ae->wl[iw].w,ae->outputadr,0)+ae->rough);
+			for (i=0;i<field->size;i++) ___output(ae,(v>>(i*8))&0xFF);
+			break;
+		case 5:
+			d=ComputeExpressionCore(ae,ae->wl[iw].w,ae->outputadr,0);
+			if (field->zetype==E_RASMSTRUCTFIELD_REALMIKE) rc=__internal_MakeRosoftREAL(ae,d,0); else rc=__internal_MakeAmsdosREAL(ae,d,0);
+			for (i=0;i<5;i++) ___output(ae,rc[i]);
+			break;
+		default:return 0;
+	}
+	ae->nop+=field->size;
+	return 1;
 }
 void __STRUCT(struct s_assenv *ae) {
 	#undef FUNC
@@ -22829,6 +22900,9 @@ void __STRUCT(struct s_assenv *ae) {
 				/* create alias for sizeof + tag translation */
 				structName=TxtStrDup(ae->wl[ae->idx+2].w);
 				structName=TranslateTag(ae,structName,&touched,1,E_TAGOPTION_REMOVESPACE);
+				if (!ae->getstruct && SearchAlias(ae,GetCRC(structName),structName)) {
+					MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"STRUCT cannot create instance [%s] as there is already an alias with the same name\n",structName);
+				}
 				/* handle module prefix, the instance and its fields are regular labels (struct types are global) */
 				if (!ae->getstruct && structName[0]!='@' && ae->module && ae->modulen) {
 					char *newstructname;
@@ -23074,6 +23148,8 @@ printf("struct new behaviour (scan for %d fields) NBELEM=%d\n",ae->rasmstruct[ir
 										ae->nop+=1;
 									}
 								}
+							} else if (ae->getstruct && OutputStructValue(ae,ae->idx+j,&ae->rasmstruct[irs].rasmstructfield[i])) {
+								// initialised struct inside a declaration, the value is a default value
 							} else {
 								// depending the size of the field, compute and PUSH
 								switch (ae->rasmstruct[irs].rasmstructfield[i].size) {
@@ -23115,6 +23191,43 @@ printf("struct new behaviour (scan for %d fields) NBELEM=%d\n",ae->rasmstruct[ir
 	} else {
 		MakeError(ae,ae->idx,GetCurrentFile(ae),ae->wl[ae->idx].l,"STRUCT directive needs one or two parameters\n");
 	}
+}
+/* default values are captured in the last declared field, so the last field of a nested struct owns all the
+   values of the nested struct. Give to each field its own values, an instance may be partially initialised */
+void DispatchStructDefault(struct s_rasmstruct *rasmstruct) {
+	#undef FUNC
+	#define FUNC "DispatchStructDefault"
+
+	struct s_rasmstructfield *field;
+	unsigned char *image;
+	int i,total,size;
+
+	for (i=total=size=0;i<rasmstruct->irasmstructfield;i++) {
+		if (rasmstruct->rasmstructfield[i].size<0) return;
+		total+=rasmstruct->rasmstructfield[i].idata;
+		size+=rasmstruct->rasmstructfield[i].size;
+	}
+	if (!total || total!=size) return;
+
+	image=MemMalloc(total);
+	for (i=total=0;i<rasmstruct->irasmstructfield;i++) {
+		field=&rasmstruct->rasmstructfield[i];
+		if (field->idata) memcpy(image+total,field->data,field->idata);
+		total+=field->idata;
+		if (field->mdata) MemFree(field->data);
+		field->data=NULL;
+		field->idata=field->mdata=0;
+	}
+	for (i=total=0;i<rasmstruct->irasmstructfield;i++) {
+		field=&rasmstruct->rasmstructfield[i];
+		if (field->size) {
+			field->data=MemMalloc(field->size);
+			memcpy(field->data,image+total,field->size);
+			field->idata=field->mdata=field->size;
+			total+=field->size;
+		}
+	}
+	MemFree(image);
 }
 void __ENDSTRUCT(struct s_assenv *ae) {
 	#undef FUNC
@@ -23173,20 +23286,16 @@ void __ENDSTRUCT(struct s_assenv *ae) {
 				if (ae->erronwarn) MaxError(ae);
 			}
 
+			DispatchStructDefault(&ae->rasmstruct[ae->irasmstruct-1]);
+
 			/* unwrap data capture */
 #if TRACE_STRUCT
 	printf("unwrap data capture\n");
 #endif
-			if (ae->as80==1 || ae->pasmo) {/* not for UZ80 */
-				instruction[ICRC_DEFB].makemnemo=_DEFB_as80;instruction[ICRC_DB].makemnemo=_DEFB_as80;
-				instruction[ICRC_DEFW].makemnemo=_DEFW_as80;instruction[ICRC_DW].makemnemo=_DEFW_as80;
-				instruction[ICRC_DEFI].makemnemo=_DEFI_as80;
-			} else {
-				instruction[ICRC_DEFB].makemnemo=_DEFB;instruction[ICRC_DB].makemnemo=_DEFB;
-				instruction[ICRC_DEFW].makemnemo=_DEFW;instruction[ICRC_DW].makemnemo=_DEFW;
-				instruction[ICRC_DEFI].makemnemo=_DEFI;
-			}
-			instruction[ICRC_DEFM].makemnemo=_DEFB;instruction[ICRC_DM].makemnemo=_DEFB; /* same handler for every mode */
+			instruction[ICRC_DEFB].makemnemo=_DEFB;instruction[ICRC_DB].makemnemo=_DEFB;
+			instruction[ICRC_DEFM].makemnemo=_DEFB;instruction[ICRC_DM].makemnemo=_DEFB;
+			instruction[ICRC_DEFW].makemnemo=_DEFW;instruction[ICRC_DW].makemnemo=_DEFW;
+			instruction[ICRC_DEFI].makemnemo=_DEFI;
 			instruction[ICRC_DF24].makemnemo=_DF24;
 			instruction[ICRC_DEFF].makemnemo=_DEFF;instruction[ICRC_DF].makemnemo=_DEFF;
 			instruction[ICRC_DEFR].makemnemo=_DEFR;instruction[ICRC_DR].makemnemo=_DEFR;
@@ -25445,26 +25554,14 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 	/* add a fictive expression to simplify test when parsing expressions */
 	ObjectArrayAddDynamicValueConcat((void **)&ae->expression,&ae->ie,&ae->me,&curexp,sizeof(curexp));
 	
-	if (ae->as80==1 || ae->pasmo) { /* not for UZ80 */
-		for (icrc=0;instruction[icrc].mnemo[0];icrc++) {
-			if (strcmp(instruction[icrc].mnemo,"DEFB")==0 || strcmp(instruction[icrc].mnemo,"DB")==0) {
-				instruction[icrc].makemnemo=_DEFB_as80;
-			} else if (strcmp(instruction[icrc].mnemo,"DEFW")==0 || strcmp(instruction[icrc].mnemo,"DW")==0) {
-				instruction[icrc].makemnemo=_DEFW_as80;
-			} else if (strcmp(instruction[icrc].mnemo,"DEFI")==0) {
-				instruction[icrc].makemnemo=_DEFI_as80;
-			}
-		}
-	} else {
-		/* for multiple configurations with rasm embedded */
-		for (icrc=0;instruction[icrc].mnemo[0];icrc++) {
-			if (strcmp(instruction[icrc].mnemo,"DEFB")==0 || strcmp(instruction[icrc].mnemo,"DB")==0) {
-				instruction[icrc].makemnemo=_DEFB;
-			} else if (strcmp(instruction[icrc].mnemo,"DEFW")==0 || strcmp(instruction[icrc].mnemo,"DW")==0) {
-				instruction[icrc].makemnemo=_DEFW;
-			} else if (strcmp(instruction[icrc].mnemo,"DEFI")==0) {
-				instruction[icrc].makemnemo=_DEFI;
-			}
+	/* for multiple configurations with rasm embedded */
+	for (icrc=0;instruction[icrc].mnemo[0];icrc++) {
+		if (strcmp(instruction[icrc].mnemo,"DEFB")==0 || strcmp(instruction[icrc].mnemo,"DB")==0) {
+			instruction[icrc].makemnemo=_DEFB;
+		} else if (strcmp(instruction[icrc].mnemo,"DEFW")==0 || strcmp(instruction[icrc].mnemo,"DW")==0) {
+			instruction[icrc].makemnemo=_DEFW;
+		} else if (strcmp(instruction[icrc].mnemo,"DEFI")==0) {
+			instruction[icrc].makemnemo=_DEFI;
 		}
 	}
 	
@@ -26088,6 +26185,9 @@ int Assemble(struct s_assenv *ae, unsigned char **dataout, int *lenout, struct s
 				default:strcpy(instr,"<unknown>");
 			}
 			MakeError(ae,0,ae->ifthen[i].filename,ae->ifthen[i].line,"%s conditionnal block was not closed\n",instr); //@@TODO evolution de la trace pour le IF/THEN
+		}
+		for (i=0;i<ae->isw;i++) {
+			MakeError(ae,0,ae->switchcase[i].filename,ae->switchcase[i].line,"SWITCH was not closed\n");
 		}
 	}
 	/***************************************************
@@ -28672,8 +28772,6 @@ printf("paramz 1\n");
 		ae->display_stats=param->display_stats;
 		ae->edskoverwrite=param->edskoverwrite;
 		ae->rough=param->rough;
-		ae->as80=param->as80;
-		ae->pasmo=param->pasmo;
 		ae->dams=param->dams;
 		ae->macrovoid=param->macrovoid;
 		ae->remu=param->remu;
@@ -28709,7 +28807,6 @@ printf("paramz 1\n");
 		ae->module_separator[0]=param->module_separator;
 		ae->enforce_symbol_case=param->enforce_symbol_case;
 		if (param->rough) ae->maxam=0; else ae->maxam=1;
-		ae->maxam_as80=ae->maxam|ae->as80;
 		/* additional symbols */
 		for (i=0;i<param->nsymb;i++) {
 			char *sep;
@@ -30137,18 +30234,6 @@ printf("END\n");
 	ae->ctx2.varbuffer=MemMalloc(midx*10);
 	ae->fastVarBuffer=MemMalloc(midx*10);
 
-	/* switch words for macro declaration with AS80 & UZ80 */
-	if (param && param->as80) {
-		for (l=0;l<nbword;l++) {
-			if (!wordlist[l].t && !wordlist[l].e && strcmp(wordlist[l+1].w,"MACRO")==0) {
-				char *wtmp;
-				wtmp=wordlist[l+1].w;
-				wordlist[l+1].w=wordlist[l].w;
-				wordlist[l].w=wtmp;
-			}
-		}
-	}
-	
 #if TRACE_PREPRO
 	for (l=0;l<nbword;l++) {
 		rasm_printf(ae,"[%s]e=%d ",wordlist[l].w,wordlist[l].e);
@@ -32736,15 +32821,6 @@ printf("testing command line parameter -m OK\n");
 	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
 	RasmFreeInfoStruct(debug);
 printf("testing command line parameter -dams OK\n");
-
-	#define AUTOTEST_PARAM_PASMO "org #1234 : defw $,$"
-	memset(&param,0,sizeof(struct s_parameter));
-	param.pasmo=1;
-	ret=RasmAssembleInfoParam(AUTOTEST_PARAM_PASMO,strlen(AUTOTEST_PARAM_PASMO),&opcode,&opcodelen,&debug,&param);
-	if (!ret && opcodelen==4 && opcode[0]==opcode[2] && opcode[1]==opcode[3]) {} else {printf("Autotest %03d ERROR (testing compilation option -pasmo)\n",cpt);MiniDump(opcode,opcodelen);for (i=0;i<debug->nberror;i++) printf("%d -> %s\n",i,debug->error[i].msg);exit(-1);}
-	if (opcode) MemFree(opcode);opcode=NULL;cpt++;
-	RasmFreeInfoStruct(debug);
-printf("testing command line parameter -pasmo OK\n");
 
 	#define AUTOTEST_PARAM_VOID "macro grouik : nop : mend : grouik"
 	memset(&param,0,sizeof(struct s_parameter));
@@ -36101,9 +36177,6 @@ void Usage(int help)
 		printf("-Dvariable=value import value for variable\n");
 		printf(KLWHITE"COMPATIBILITY:\n"KNORMAL);
 		printf("-m               Maxam style calculations\n");
-		printf("-ass             AS80  behaviour mimic\n");
-		printf("-uz              UZ80  behaviour mimic\n");
-		printf("-pasmo           PASMO behaviour mimic\n");
 		printf("-amper           use ampersand for hex values\n");
 		printf("-msep            <separator> set separator for modules\n");
 		printf("-utf8            convert symbols from french or spanish keyboard inside quotes\n");
@@ -36387,9 +36460,7 @@ int ParseOptions(char **argv,int argc, struct s_parameter *param)
 		RasmAutotest();
 	} else 
 #endif	
-	if (strcmp(argv[i],"-uz")==0) {
-		param->as80=2;
-	} else if (strcmp(argv[i],"-quick")==0) {
+	if (strcmp(argv[i],"-quick")==0) {
 		MAX_OFFSET_ZX0=2176;
 	} else if (strcmp(argv[i],"-web_host")==0) {
 		if (i+1<argc) {
@@ -36413,14 +36484,10 @@ int ParseOptions(char **argv,int argc, struct s_parameter *param)
 		param->macro_multi_line=1;
 	} else if (strcmp(argv[i],"-map")==0) {
 		param->verbose_assembling=1;
-	} else if (strcmp(argv[i],"-pasmo")==0) {
-		param->pasmo=1;
 	} else if (strcmp(argv[i],"-cprquiet")==0) {
 		param->cprinfo=0;
 	} else if (strcmp(argv[i],"-rasm")==0) {
 		param->export_rasmSymbolFile=1;
-	} else if (strcmp(argv[i],"-ass")==0) {
-		param->as80=1;
 	} else if (strcmp(argv[i],"-amper")==0 || strcmp(argv[i],"--noampersand")==0) {
 		param->noampersand=1;
 	} else if (strcmp(argv[i],"-eb")==0) {
