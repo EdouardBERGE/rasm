@@ -60,11 +60,13 @@ There is probably SugarBox emulator for XPR and other projects.
 
 ## Compatibility for archeology (with old versions of these assemblers)
 
-- MAXAM
+- MAXAM (mostly calculations in 16 bits and integer processing)
+
+up to Rasm v3.3.6, you can also emulate these assemblers
 - AS80
 - UZ80
 - Pasmo
-
+  
 ## Oldschool is beautiful
 
 - Amsdos real & Microsoft basic 40bits float support
@@ -78,7 +80,7 @@ There is probably SugarBox emulator for XPR and other projects.
 
 ## Quality
 
-Each build is tested every release, with now more than 2000 automated tests. We use TDD, end-to-end and exploratory testing.
+Each build is tested every release, with now close to 3000 automated tests. We use TDD, end-to-end and exploratory testing.
 
 ## History
 
