@@ -955,6 +955,121 @@ static struct s_campagne campagne_mr_2[]={
 	{NULL,NULL,0,0,NULL}
 };
 
+static struct s_campagne campagne_save_tags[]={
+	{"save_tag","aa=7: defb 1,2,3,4: save 'rasmoutput_tag{aa}.bin',0,4: save \"rasmoutput_tag{aa+1}.bin\",0,3: save './decrunch/rasmoutput_tag{aa}.bin',0,2",0,-1,""},
+	{"save_tag_relu","incbin 'rasmoutput_tag7.bin': incbin 'rasmoutput_tag8.bin': incbin './decrunch/rasmoutput_tag7.bin'",0,9,"\001\002\003\004\001\002\003\001\002"},
+	{"save_boucle","defb 5,6: repeat 3,x: save 'rasmoutput_loop.bin',0,2: save 'rasmoutput_loop{x}.bin',0,2: rend",0,-1,""},
+	{"save_boucle_relu","incbin 'rasmoutput_loop.bin': incbin 'rasmoutput_loop1.bin': incbin 'rasmoutput_loop2.bin': incbin 'rasmoutput_loop3.bin'",0,8,"\005\006\005\006\005\006\005\006"},
+	{"save_boucle_rogne","incbin 'rasmoutput_loop.bi'",1,-1,""},
+	{"save_boucle_var","defb 1,2,3: repeat 3,x: save 'rasmoutput_var{x}.bin',x-1,4-x: rend",0,-1,""},
+	{"save_boucle_var_relu","incbin 'rasmoutput_var1.bin': incbin 'rasmoutput_var2.bin': incbin 'rasmoutput_var3.bin'",0,6,"\001\002\003\002\003\003"},
+	{"save_while_var","defb 1,2,3: i=0: while i<3: i+=1: save 'rasmoutput_whi{i}.bin',i-1,4-i: wend",0,-1,""},
+	{"save_while_var_relu","incbin 'rasmoutput_whi1.bin': incbin 'rasmoutput_whi2.bin': incbin 'rasmoutput_whi3.bin'",0,6,"\001\002\003\002\003\003"},
+	{"save_boucle_label","repeat 3,x: @deb: defs x,x: save 'rasmoutput_loc{x}.bin',@deb,$-@deb: rend",0,-1,""},
+	{"save_boucle_label_relu","incbin 'rasmoutput_loc1.bin': incbin 'rasmoutput_loc2.bin': incbin 'rasmoutput_loc3.bin'",0,6,"\001\002\002\003\003\003"},
+	{"save_boucle_lz","lz48: defs 20: lzclose: repeat 3,x: @deb: defs x,x: save 'rasmoutput_lzv{x}.bin',@deb,$-@deb: rend",0,-1,""},
+	{"save_boucle_lz_relu","incbin 'rasmoutput_lzv1.bin': incbin 'rasmoutput_lzv2.bin': incbin 'rasmoutput_lzv3.bin'",0,6,"\001\002\002\003\003\003"},
+	{"save_entete","aa=7: defb 1,2,3,4: save 'rasmoutput_ams{aa}.bin',0,4,AMSDOS: save 'rasmoutput_hob{aa}.bin',0,4,HOBETA",0,-1,""},
+	{"save_entete_relu","incbin 'rasmoutput_ams7.bin',128: incbin 'rasmoutput_hob7.bin',17",0,8,"\001\002\003\004\001\002\003\004"},
+	{"save_dsk","defb 7,8,9: repeat 2,x: save 'lp{x}.bin',0,3,DSK,'rasmoutput_tag.dsk': rend",0,-1,""},
+	{"save_dsk_extrait","edsk getfile,'rasmoutput_tag.dsk','lp1.bin','rasmoutput_lp1.bin',NOHEADER: edsk getfile,'rasmoutput_tag.dsk','lp2.bin','rasmoutput_lp2.bin',NOHEADER",0,-1,""},
+	{"save_dsk_relu","incbin 'rasmoutput_lp1.bin': incbin 'rasmoutput_lp2.bin'",0,6,"\007\010\011\007\010\011"},
+	{"save_tape","defb 1,2: repeat 2,x: save 'tp{x}',0,2,TAPE,'rasmoutput_tag.cdt': rend",0,-1,""},
+	{"save_tape_relu","incbin 'rasmoutput_tag.cdt',#21,4",0,4,"\124\120\062\040"},
+	{"save_tape_rogne","incbin 'rasmoutput_tag.cd'",1,-1,""},
+	{NULL,NULL,0,0,NULL}
+};
+
+static struct s_campagne campagne_inc_tags[]={
+	{"inc_prepare","defb 1,2,3,4,5,6: save 'rasmoutput_src1.bin',0,1: save './decrunch/rasmoutput_inc2.bin',1,1: save 'rasmoutput_both3.bin',2,1: save './decrunch/rasmoutput_both3.bin',3,1: save 'rasmoutput_mix1.bin',4,1: save './decrunch/rasmoutput_mix2.bin',5,1",0,-1,""},
+	{"inc_source","aa=1: incbin 'rasmoutput_src{aa}.bin'",0,1,"\001"},
+	{"inc_source_chemin","aa=1: incbin './decrunch/../rasmoutput_src{aa}.bin'",0,1,"\001"},
+	{"inc_dans_include","aa=2: incbin 'rasmoutput_inc{aa}.bin'",0,1,"\002"},
+	{"inc_priorite","aa=3: incbin 'rasmoutput_both{aa}.bin': incbin 'rasmoutput_both3.bin'",0,2,"\003\003"},
+	{"inc_boucle","repeat 2,x: incbin 'rasmoutput_mix{x}.bin': rend",0,2,"\005\006"},
+	{"inc_absent","aa=9: incbin 'rasmoutput_src{aa}.bin'",1,-1,""},
+	{"inc_absent_exists","aa=9: incbin 'rasmoutput_src{aa}.bin',EXISTS: defb 9",0,1,"\011"},
+	{"inc_crunch_prepare","repeat 100: defb 'RASM': rend: repeat 200,x: defb x: rend: save 'rasmoutput_crunch4.bin',0,400: save './decrunch/rasmoutput_crunch4.bin',400,200",0,-1,""},
+	{"inc_inclz4","aa=4: a1: inclz4 'rasmoutput_crunch4.bin': a2: inclz4 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_incl48","aa=4: a1: incl48 'rasmoutput_crunch4.bin': a2: incl48 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_incl49","aa=4: a1: incl49 'rasmoutput_crunch4.bin': a2: incl49 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_inclzt","aa=4: a1: inclzt 'rasmoutput_crunch4.bin': a2: inclzt 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_inclzsa1","aa=4: a1: inclzsa1 'rasmoutput_crunch4.bin': a2: inclzsa1 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_inclzsa2","aa=4: a1: inclzsa2 'rasmoutput_crunch4.bin': a2: inclzsa2 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_inczx0","aa=4: a1: inczx0 'rasmoutput_crunch4.bin': a2: inczx0 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_inczx0b","aa=4: a1: inczx0b 'rasmoutput_crunch4.bin': a2: inczx0b 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_inczx7","aa=4: a1: inczx7 'rasmoutput_crunch4.bin': a2: inczx7 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_incapu","aa=4: a1: incapu 'rasmoutput_crunch4.bin': a2: incapu 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_incexo","aa=4: a1: incexo 'rasmoutput_crunch4.bin': a2: incexo 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{"inc_wav_prepare","defb 82,73,70,70,100,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,1,0,1,0,64,31,0,0,64,31,0,0,1,0,8,0,100,97,116,97,64,0,0,0,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159: save 'rasmoutput_wav4.wav',0,$",0,-1,""},
+	{"inc_wav","aa=4: a1: incwav 'rasmoutput_wav4.wav',SMP: a2: incwav 'rasmoutput_wav{aa}.wav',SMP: a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+	{NULL,NULL,0,0,NULL}
+};
+
+static struct s_campagne campagne_inc_tags_deux[]={
+	{"inc2_source","aa=1: incbin 'rasmoutput_src{aa}.bin': incbin './decrunch/../rasmoutput_src{aa}.bin'",0,2,"\001\001"},
+	{"inc2_premier","aa=2: incbin 'rasmoutput_inc{aa}.bin'",0,1,"\002"},
+	{"inc2_priorite","aa=3: incbin 'rasmoutput_both{aa}.bin'",0,1,"\003"},
+	{NULL,NULL,0,0,NULL}
+};
+
+static struct s_campagne campagne_inc_tags_sous_rep[]={
+	{"inc3_prepare","defb 105,110,99,98,105,110,32,39,114,97,115,109,111,117,116,112,117,116,95,105,110,99,123,97,97,125,46,98,105,110,39,10: save './decrunch/rasmoutput_sub1.asm',0,$",0,-1,""},
+	{"inc3_prepare2","defb 105,110,99,98,105,110,32,39,114,97,115,109,111,117,116,112,117,116,95,115,114,99,123,97,97,45,49,125,46,98,105,110,39,10: save './decrunch/rasmoutput_sub2.asm',0,$",0,-1,""},
+	{"inc3_pres_du_source","aa=2: include './decrunch/rasmoutput_sub1.asm'",0,1,"\002"},
+	{"inc3_dans_include","aa=2: include './decrunch/rasmoutput_sub2.asm'",0,1,"\001"},
+	{NULL,NULL,0,0,NULL}
+};
+
+/* files written by the tables using SAVE */
+static const char *campagne_menage[]={
+	"rasmoutput_tag7.bin",
+	"rasmoutput_tag8.bin",
+	"rasmoutput_var1.bin",
+	"rasmoutput_var2.bin",
+	"rasmoutput_var3.bin",
+	"rasmoutput_whi1.bin",
+	"rasmoutput_whi2.bin",
+	"rasmoutput_whi3.bin",
+	"rasmoutput_loc1.bin",
+	"rasmoutput_loc2.bin",
+	"rasmoutput_loc3.bin",
+	"rasmoutput_lzv1.bin",
+	"rasmoutput_lzv2.bin",
+	"rasmoutput_lzv3.bin",
+	"rasmoutput_loop.bin",
+	"rasmoutput_loop.bi",
+	"rasmoutput_loop.b",
+	"rasmoutput_loop1.bin",
+	"rasmoutput_loop2.bin",
+	"rasmoutput_loop3.bin",
+	"rasmoutput_ams7.bin",
+	"rasmoutput_hob7.bin",
+	"rasmoutput_tag.dsk",
+	"rasmoutput_lp1.bin",
+	"rasmoutput_lp2.bin",
+	"rasmoutput_tag.cdt",
+	"rasmoutput_tag.cd",
+	"rasmoutput_src1.bin",
+	"rasmoutput_both3.bin",
+	"rasmoutput_mix1.bin",
+	"rasmoutput_crunch4.bin",
+	"rasmoutput_wav4.wav",
+	"./decrunch/rasmoutput_tag7.bin",
+	"./decrunch/rasmoutput_inc2.bin",
+	"./decrunch/rasmoutput_both3.bin",
+	"./decrunch/rasmoutput_mix2.bin",
+	"./decrunch/rasmoutput_crunch4.bin",
+	"./decrunch/rasmoutput_sub1.asm",
+	"./decrunch/rasmoutput_sub2.asm",
+	NULL
+};
+
+static void RasmCampagneMenage(void) {
+	int i;
+	for (i=0;campagne_menage[i];i++) FileRemoveIfExists(campagne_menage[i]);
+}
+
 /* assemble every source of a table then check the error status and the output
    param: NULL for the default options
    message: displayed when everything is fine

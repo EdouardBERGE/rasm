@@ -616,6 +616,8 @@ struct s_hexbin {
 	unsigned char *data;
 	int datalen,rawlen;
 	char *filename;
+	char *rawname; // name as written in the source, tags are translated during the delayed load
+	int ifile;     // source file of the directive, first place to look for rawname
 	int crunch;
 	int version,minmatch;
 };
@@ -823,6 +825,7 @@ struct s_save {
 	int ibank;
 	int ioffset;
 	int isize;
+	char *offsetexpr,*sizeexpr; // translated when SAVE is executed, evaluated at the end
 	int iw,irun;
 	int iprotect,ihidden;
 	char *filename;
@@ -3391,6 +3394,8 @@ void FreeAssenv(struct s_assenv *ae)
 	if (ae->nbsave) {
 		for (i=0;i<ae->nbsave;i++) {
 			if (ae->save[i].filename) MemFree(ae->save[i].filename);
+			MemFree(ae->save[i].offsetexpr);
+			MemFree(ae->save[i].sizeexpr);
 		}
 		MemFree(ae->save);
 	}
@@ -3398,6 +3403,7 @@ void FreeAssenv(struct s_assenv *ae)
 		for (i=0;i<ae->ih;i++) {
 			//MemFree(ae->hexbin[i].data);
 			MemFree(ae->hexbin[i].filename);
+			if (ae->hexbin[i].rawname) MemFree(ae->hexbin[i].rawname);
 		}
 		MemFree(ae->hexbin);
 	}
@@ -10596,16 +10602,19 @@ void PopAllSave(struct s_assenv *ae)
 	
 	for (is=0;is<ae->nbsave;is++) {
 		/* avoid quotes */
-		if (!ae->save[is].iw) filename=ae->save[is].filename; else {
-			filename=ae->wl[ae->save[is].iw].w;
+		{
+			/* always work on a copy: the word may be used again by another SAVE in a loop,
+			   and the translated filename is released with the assembling environment */
+			char *quotedname;
+			if (!ae->save[is].iw) quotedname=ae->save[is].filename; else quotedname=ae->wl[ae->save[is].iw].w;
+			filename=TxtStrDup(quotedname+1);
 			filename[strlen(filename)-1]=0;
-			filename=TxtStrDup(filename+1);
 			/* crappy POST translate tags! => deprecated!
 			filename=TranslateTag(ae,filename,&touched,1,E_TAGOPTION_REMOVESPACE); */
 		}
 
 #if TRACE_EDSK
-	printf("woff=[%s](%d) wsize=[%s](%d)\n",ae->wl[ae->save[is].ioffset].w,ae->save[is].ioffset,ae->wl[ae->save[is].isize].w,ae->save[is].isize);
+	printf("woff=[%s](%d) wsize=[%s](%d)\n",ae->save[is].offsetexpr,ae->save[is].ioffset,ae->save[is].sizeexpr,ae->save[is].isize);
 #endif
 
 		if (ae->save[is].iprotect) tag_protect=1; else tag_protect=0;
@@ -10613,11 +10622,11 @@ void PopAllSave(struct s_assenv *ae)
 
 		ae->idx=ae->save[is].ioffset; /* exp hack */
 		//ExpressionFastTranslate(ae,&ae->wl[ae->idx].w,0);
-		offset=RoundComputeExpression(ae,ae->wl[ae->idx].w,0,0,0);
+		offset=RoundComputeExpression(ae,ae->save[is].offsetexpr,0,0,0);
 
 		ae->idx=ae->save[is].isize; /* exp hack */
 		//ExpressionFastTranslate(ae,&ae->wl[ae->idx].w,0);
-		size=RoundComputeExpression(ae,ae->wl[ae->idx].w,0,0,0);
+		size=RoundComputeExpression(ae,ae->save[is].sizeexpr,0,0,0);
 
 		ae->idx=ae->save[is].irun; /* exp hack */
 		if (ae->idx) {
@@ -10666,9 +10675,8 @@ void PopAllSave(struct s_assenv *ae)
 			char *tapefilename;
 
 			if (ae->save[is].iwdskname>0) {
-				tapefilename=ae->wl[ae->save[is].iwdskname].w;
+				tapefilename=TxtStrDup(ae->wl[ae->save[is].iwdskname].w+1);
 				tapefilename[strlen(tapefilename)-1]=0;
-				tapefilename=TxtStrDup(tapefilename+1);
 			} else {
 				tapefilename=TxtStrDup("rasmoutput.cdt");
 			}
@@ -23966,7 +23974,7 @@ printf("Hexbin -> as only the assembler know how to deal with var,\n");
 printf("we look for tags in the name of a file which were not found\n");
 #endif
 			
-			newfilename=TxtStrDup(curhexbin->filename);
+			newfilename=TxtStrDup(curhexbin->rawname);
 
 			/* need to upper case tags */
 			for (lm=touched=0;newfilename[lm];lm++) {
@@ -23975,22 +23983,26 @@ printf("we look for tags in the name of a file which were not found\n");
 			/* on essaie d'interpréter le nom du fichier en dynamique */
 			newfilename=TranslateTag(ae,newfilename,&touched,1,E_TAGOPTION_REMOVESPACE);
 
-			/* Where is the file to load? */
-			if (!FileExists(newfilename)) {
+			/* Where is the file to load? Same order as the preprocessor: source directory, then include paths */
+			{
 				int ilookfile;
 				char *filename_toread;
 
-				/* on cherche dans les include */
-				for (ilookfile=0;ilookfile<ae->ipath && !fileok;ilookfile++) {
-					filename_toread=MergePath(ae,ae->includepath[ilookfile],newfilename);
-					if (FileExists(filename_toread)) {
-						fileok=1;
-						MemFree(newfilename);
-						newfilename=TxtStrDup(filename_toread); // Merge renvoie un static
+				filename_toread=MergePath(ae,ae->filename[curhexbin->ifile],newfilename);
+				if (FileExists(filename_toread)) {
+					fileok=1;
+				} else {
+					for (ilookfile=0;ilookfile<ae->ipath && !fileok;ilookfile++) {
+						filename_toread=MergePath(ae,ae->includepath[ilookfile],newfilename);
+						if (FileExists(filename_toread)) {
+							fileok=1;
+						}
 					}
+					/* report the name relative to the source */
+					if (!fileok) filename_toread=MergePath(ae,ae->filename[curhexbin->ifile],newfilename);
 				}
-			} else {
-				fileok=1;
+				MemFree(newfilename);
+				newfilename=TxtStrDup(filename_toread); // Merge renvoie un static
 			}
 
 			if (fileok) {
@@ -24590,14 +24602,17 @@ void __SAVE(struct s_assenv *ae) {
 				if (!ae->wl[ae->idx+2].t && ae->wl[ae->idx+3].t!=2) {
 					cursave.ibank=ae->activebank;
 					cursave.ioffset=ae->idx+2;
+					cursave.isize=ae->idx+3;
+					/* always translate a copy: in a loop the words are used again with other values */
+					cursave.offsetexpr=TxtStrDup(ae->wl[ae->idx+2].w);
+					cursave.sizeexpr=TxtStrDup(ae->wl[ae->idx+3].w);
 					if (ae->ilz) {
 						/* the current address may still move because of crunched sections */
-						ae->wl[ae->idx+2].w=EquAnchorDollar(ae,ae->wl[ae->idx+2].w);
-						ae->wl[ae->idx+3].w=EquAnchorDollar(ae,ae->wl[ae->idx+3].w);
+						cursave.offsetexpr=EquAnchorDollar(ae,cursave.offsetexpr);
+						cursave.sizeexpr=EquAnchorDollar(ae,cursave.sizeexpr);
 					}
-					ExpressionFastTranslate(ae,&ae->wl[ae->idx+2].w,1); // si on utilise des variables ça évite la grouille post traitement...
-					cursave.isize=ae->idx+3;
-					ExpressionFastTranslate(ae,&ae->wl[ae->idx+3].w,1); // idem
+					ExpressionFastTranslate(ae,&cursave.offsetexpr,1); // si on utilise des variables ça évite la grouille post traitement...
+					ExpressionFastTranslate(ae,&cursave.sizeexpr,1); // idem
 					if (!touched) cursave.iw=ae->idx+1; else cursave.filename=filename;
 					cursave.irun=ae->current_run_idx;
 					if (!ae->wl[ae->idx+3].t) {
@@ -29536,6 +29551,8 @@ if (!idx) printf("L%05d=[%s]\n",l,listing[l].listing);
 											
 											filename_toread=MergePath(ae,ae->filename[listing[l].ifile],qval);
 											curhexbin.filename=TxtStrDup(filename_toread);
+											curhexbin.rawname=NULL;
+											curhexbin.ifile=listing[l].ifile;
 											curhexbin.crunch=crunch;
 
 											/* TAG + info */
@@ -29562,7 +29579,13 @@ if (!idx) printf("L%05d=[%s]\n",l,listing[l].listing);
 												}
 											}
 										}
+										if (!fileok) {
+											/* not yet an error, the name may contain tags: do not keep the last include path */
+											filename_toread=MergePath(ae,ae->filename[listing[l].ifile],qval);
+										}
 										curhexbin.filename=TxtStrDup(filename_toread);
+										curhexbin.rawname=TxtStrDup(qval);
+										curhexbin.ifile=listing[l].ifile;
 										// legacy crunch value
 										crunch=include;
 										if (crunch==10) crunch=0;
@@ -33100,6 +33123,24 @@ printf("testing %d moar various opcode tests OK\n",idx);
 	sko+=RasmCampagne(campagne_banques,NULL,&cpt,"testing banks, snapshot, wrong bank numbers and extended LIMIT OK\n");
 	sko+=RasmCampagne(campagne_lz,NULL,&cpt,"testing crunched sections with relocated labels, EQU, structs, checksums and empty, bigger or unclosed sections OK\n");
 	sko+=RasmCampagne(campagne_divers,NULL,&cpt,"testing PRINT and ASSERT messages OK\n");
+
+	/* these sources write files then read them again */
+	RasmCampagneMenage();
+	sko+=RasmCampagne(campagne_save_tags,NULL,&cpt,"testing SAVE with tags or loops, in a subdirectory, with AMSDOS or HOBETA header, on DSK and TAPE OK\n");
+	memset(&param,0,sizeof(struct s_parameter));
+	param.module_separator='_';
+	param.rough=0.5;
+	FieldArrayAddDynamicValueConcat(&param.pathdef,&param.npath,&param.mpath,"./decrunch/");
+	sko+=RasmCampagne(campagne_inc_tags,&param,&cpt,"testing command line parameter -I with tags in INCBIN, INCWAV and crunched INC* filenames OK\n");
+	FieldArrayAddDynamicValueConcat(&param.pathdef,&param.npath,&param.mpath,"./rasmoutput_absent/");
+	sko+=RasmCampagne(campagne_inc_tags_deux,&param,&cpt,"testing many command line parameters -I with tags in INCBIN filename OK\n");
+	FreeArrayDynamicValue(&param.pathdef);
+	param.npath=param.mpath=0;
+	FieldArrayAddDynamicValueConcat(&param.pathdef,&param.npath,&param.mpath,"./rasmoutput_absent/");
+	FieldArrayAddDynamicValueConcat(&param.pathdef,&param.npath,&param.mpath,"./");
+	sko+=RasmCampagne(campagne_inc_tags_sous_rep,&param,&cpt,"testing command line parameter -I with tags in INCBIN filename from a source in a subdirectory OK\n");
+	FreeArrayDynamicValue(&param.pathdef);
+	RasmCampagneMenage();
 
 	{
 		unsigned char RAMEMU[65536*2];
