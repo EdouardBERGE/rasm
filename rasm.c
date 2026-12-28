@@ -71,6 +71,18 @@ cc rasm.c -O2 -lm -march=native -o rasm
 #ifdef _WIN64
 #define OS_WIN 1
 #endif
+/* long is only 32 bits with Windows (even with Windows 64) => unsigned 32 bits values need a 64 bits type.
+   strtoll does not exist before Visual Studio 2013, _strtoi64 does */
+#ifdef _WIN32
+#define RASM_LONG __int64
+#define RASM_ULONG unsigned __int64
+#define RASM_STRTOL _strtoi64
+#else
+#define RASM_LONG long
+#define RASM_ULONG unsigned long
+#define RASM_STRTOL strtol
+#endif
+
 #ifndef OS_WIN
 #define KNORMAL  "\x1B[0m"
 #define KERROR   "\x1B[31m"
@@ -2974,9 +2986,9 @@ unsigned char *__internal_MakeRosoftREAL(struct s_assenv *ae, double v, int iexp
 	int mesbits[32];
 	int ibit=0,exp=0;
 	// v2
-	unsigned long mantissa;
-	unsigned long deci;
-	unsigned long mask;
+	RASM_ULONG mantissa;
+	RASM_ULONG deci;
+	RASM_ULONG mask;
 	int isneg;
 
 	if (v<0.0) {isneg=1;v=-v;} else isneg=0;
@@ -3109,9 +3121,9 @@ unsigned char *__internal_MakeAmsdosREAL(struct s_assenv *ae, double v, int iexp
 	int j,ib,ibb;
 	int ibit=0,exp=0;
 	// v2
-	unsigned long mantissa;
-	unsigned long deci;
-	unsigned long mask;
+	RASM_ULONG mantissa;
+	RASM_ULONG deci;
+	RASM_ULONG mask;
 	int isneg;
 
 	memset(rc,0,sizeof(rc));
@@ -6962,7 +6974,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid hex number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 							break;
 						}
-						curval=strtol(ae->computectx->varbuffer+minusptr+2,NULL,16);
+						curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr+2,NULL,16);
 						break;
 					} else
 					/* 0b binary value hack */
@@ -6972,7 +6984,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid binary number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 							break;
 						}
-						curval=strtol(ae->computectx->varbuffer+minusptr+2,NULL,2);
+						curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr+2,NULL,2);
 						break;
 					}
 					/* 0o octal value hack */
@@ -6982,7 +6994,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid octal number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 							break;
 						}
-						curval=strtol(ae->computectx->varbuffer+minusptr+2,NULL,8);
+						curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr+2,NULL,8);
 						break;
 					}
 				case '1':
@@ -7004,14 +7016,14 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 									if (ae->AutomateHexa[(int)ae->computectx->varbuffer[icheck]&0xFF]) continue;
 									MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid hex number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 								}
-								curval=strtol(ae->computectx->varbuffer+minusptr,NULL,16);
+								curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr,NULL,16);
 								break;
 							case 'B':
 								for (icheck=minusptr;ae->computectx->varbuffer[icheck+1];icheck++) {
 									if (ae->computectx->varbuffer[icheck]=='0' || ae->computectx->varbuffer[icheck]=='1') continue;
 									MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid binary number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 								}
-								curval=strtol(ae->computectx->varbuffer+minusptr,NULL,2);
+								curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr,NULL,2);
 								break;
 							default:
 								MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
@@ -7032,7 +7044,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 						MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid binary number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 						break;
 					}
-					curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,2);
+					curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr+1,NULL,2);
 					break;
 				case '#':
 					/* check number */
@@ -7044,7 +7056,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 						MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid hex number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 						break;
 					}
-					curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,16);
+					curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr+1,NULL,16);
 					break;
 				default:
 					if (!curlyflag) {
@@ -7055,7 +7067,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 								MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid hex number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 								break;
 							}
-							curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,16);
+							curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr+1,NULL,16);
 							break;
 						}
 						/* @ octal value hack */
@@ -7065,7 +7077,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 								MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid octal number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 								break;
 							}
-							curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,8);
+							curval=RASM_STRTOL(ae->computectx->varbuffer+minusptr+1,NULL,8);
 							break;
 						}
 					} else { // curlyflag
@@ -10716,7 +10728,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 	static int first=1;
 	static int lastlz=0;
 	double v;
-	long r;
+	RASM_LONG r;
 	int i,lastErr=0;
 	unsigned char *mem;
 	char *expr;
@@ -10771,7 +10783,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 #endif
 		lastErr=ae->nberr;
 		v=ComputeExpressionCore(ae,expr,ae->expression[i].ptr,i);
-		r=(long)floor(v+ae->rough);
+		r=(RASM_LONG)floor(v+ae->rough);
 #if TRACE_POPEXPR
 		printf("resultat du compute=>%ld (%lf + rough=%lf)\n",r,v,ae->rough);
 #endif
@@ -10781,7 +10793,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 				r=r-ae->expression[i].ptr-2;
 				if (r<-128 || r>127) {
 					if (lastErr==ae->nberr) {
-						MakeError(ae,ae->expression[i].iw,GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,"relative offset %d too far [%s]\n",r,ae->wl[ae->expression[i].iw].w);
+						MakeError(ae,ae->expression[i].iw,GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,"relative offset %d too far [%s]\n",(int)r,ae->wl[ae->expression[i].iw].w);
 					} else {
 						if (!ae->nowarning) {
 							rasm_printf(ae,KWARNING"[%s:%d] Warning: relative offset too far probably due to label not found during offset calculation\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l);
@@ -10805,7 +10817,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 					// horrible patch in order to display a proper error message
 					ae->wl[ae->expression[i].iw].w[1]='I';
 					if (mem[ae->expression[i].wptr-2]==0xDD) ae->wl[ae->expression[i].iw].w[2]='X'; else ae->wl[ae->expression[i].iw].w[2]='Y';
-					MakeError(ae,ae->expression[i].iw,GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,"offset modifier %s must be between -128 and 127 inclusive : current value = %d\n",ae->wl[ae->expression[i].iw].w,r);
+					MakeError(ae,ae->expression[i].iw,GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,"offset modifier %s must be between -128 and 127 inclusive : current value = %d\n",ae->wl[ae->expression[i].iw].w,(int)r);
 					ae->wl[ae->expression[i].iw].w[1]='%';
 					ae->wl[ae->expression[i].iw].w[2]='0';
 				}
@@ -10816,7 +10828,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 			case E_EXPRESSION_V8:
 				if (r>255 || r<-128) {
 					if (!ae->nowarning) {
-						rasm_printf(ae,KWARNING"[%s:%d] Warning: truncating value #%X to #%X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,r,r&0xFF);
+						rasm_printf(ae,KWARNING"[%s:%d] Warning: truncating value #%X to #%X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,(int)r,(int)(r&0xFF));
 						if (ae->erronwarn) MaxError(ae);
 					}
 				}
@@ -10855,7 +10867,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 			case E_EXPRESSION_0V16:
 				if (r>65535 || r<-32768) {
 					if (!ae->nowarning) {
-						rasm_printf(ae,KWARNING"[%s:%d] Warning: truncating value #%X to #%X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,r,r&0xFFFF);
+						rasm_printf(ae,KWARNING"[%s:%d] Warning: truncating value #%X to #%X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,(int)r,(int)(r&0xFFFF));
 						if (ae->erronwarn) MaxError(ae);
 					}
 				}
@@ -10934,7 +10946,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 			case E_EXPRESSION_RUN:
 				if (r<0 || r>65535) {
 					if (!ae->nowarning) {
-						rasm_printf(ae,KWARNING"[%s:%d] Warning: run address truncated from %X to %X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,r,r&0xFFFF);
+						rasm_printf(ae,KWARNING"[%s:%d] Warning: run address truncated from %X to %X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,(int)r,(int)(r&0xFFFF));
 						if (ae->erronwarn) MaxError(ae);
 					}
 				}
@@ -10944,7 +10956,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 			case E_EXPRESSION_ZXRUN:
 				if (r<0 || r>65535) {
 					if (!ae->nowarning) {
-						rasm_printf(ae,KWARNING"[%s:%d] Warning: run address truncated from %X to %X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,r,r&0xFFFF);
+						rasm_printf(ae,KWARNING"[%s:%d] Warning: run address truncated from %X to %X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,(int)r,(int)(r&0xFFFF));
 						if (ae->erronwarn) MaxError(ae);
 					}
 				}
@@ -10953,7 +10965,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 			case E_EXPRESSION_ZXSTACK:
 				if (r<0 || r>65535) {
 					if (!ae->nowarning) {
-						rasm_printf(ae,KWARNING"[%s:%d] Warning: stack address truncated from %X to %X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,r,r&0xFFFF);
+						rasm_printf(ae,KWARNING"[%s:%d] Warning: stack address truncated from %X to %X\n",GetExpFile(ae,i),ae->wl[ae->expression[i].iw].l,(int)r,(int)(r&0xFFFF));
 						if (ae->erronwarn) MaxError(ae);
 					}
 				}
