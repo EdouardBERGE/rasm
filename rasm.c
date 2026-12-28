@@ -8466,35 +8466,39 @@ printf("=== STACK EXECUTION ===\n");
 					}
 					paccu--;
 					break;
+				/* a double above #7FFFFFFF does not fit in an int (undefined, usually gives #80000000)
+				   => convert to 64 bits first in order to keep the 32 low bits, result is still signed */
 				case E_COMPUTE_OPERATION_INTDIV:
 					if (paccu>1) {
-						int divisor=((int)accu[paccu-1]);
+						int divisor=((int)(long long)accu[paccu-1]);
+						if (!divisor && fabs(accu[paccu-1])>=1.0) divisor=-2147483647-1; // multiple of 2^32 is not a division by zero
 						if (divisor==0) {
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"division by zero in expression [%s]\n",TradExpression(zeexpression));
 							accu[paccu-2]=0;
 						} else {
-							if (divisor==-1) accu[paccu-2]=-(double)((int)accu[paccu-2]); else accu[paccu-2]=(int)(((int)accu[paccu-2])/divisor); // INT_MIN/-1 overflows
+							if (divisor==-1) accu[paccu-2]=-(double)((int)(long long)accu[paccu-2]); else accu[paccu-2]=(int)(((int)(long long)accu[paccu-2])/divisor); // INT_MIN/-1 overflows
 						}
 					}
 					paccu--;
 					break;
-				case E_COMPUTE_OPERATION_AND:if (paccu>1) accu[paccu-2]=((int)floor(accu[paccu-2]+0.5))&((int)floor(accu[paccu-1]+0.5));paccu--;break;
-				case E_COMPUTE_OPERATION_OR:if (paccu>1) accu[paccu-2]=((int)floor(accu[paccu-2]+0.5))|((int)floor(accu[paccu-1]+0.5));paccu--;break;
-				case E_COMPUTE_OPERATION_XOR:if (paccu>1) accu[paccu-2]=((int)floor(accu[paccu-2]+0.5))^((int)floor(accu[paccu-1]+0.5));paccu--;break;
+				case E_COMPUTE_OPERATION_AND:if (paccu>1) accu[paccu-2]=((int)(long long)floor(accu[paccu-2]+0.5))&((int)(long long)floor(accu[paccu-1]+0.5));paccu--;break;
+				case E_COMPUTE_OPERATION_OR:if (paccu>1) accu[paccu-2]=((int)(long long)floor(accu[paccu-2]+0.5))|((int)(long long)floor(accu[paccu-1]+0.5));paccu--;break;
+				case E_COMPUTE_OPERATION_XOR:if (paccu>1) accu[paccu-2]=((int)(long long)floor(accu[paccu-2]+0.5))^((int)(long long)floor(accu[paccu-1]+0.5));paccu--;break;
 				case E_COMPUTE_OPERATION_NOT:/* half operator, half function */ if (paccu>0) accu[paccu-1]=!((int)floor(accu[paccu-1]+0.5));break;
 				case E_COMPUTE_OPERATION_MOD:
 					if (paccu>1) {
-						int divisor=(int)floor(accu[paccu-1]+0.5);
+						int divisor=(int)(long long)floor(accu[paccu-1]+0.5);
+						if (!divisor && fabs(accu[paccu-1])>=1.0) divisor=-2147483647-1; // multiple of 2^32 is not a division by zero
 						if (divisor==0) {
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"division by zero (mod) in expression [%s]\n",TradExpression(zeexpression));
 							accu[paccu-2]=0;
 						} else {
-							if (divisor==-1) accu[paccu-2]=0; else accu[paccu-2]=((int)floor(accu[paccu-2]+0.5))%divisor; // INT_MIN%-1 overflows
+							if (divisor==-1) accu[paccu-2]=0; else accu[paccu-2]=((int)(long long)floor(accu[paccu-2]+0.5))%divisor; // INT_MIN%-1 overflows
 						}
 					}
 					paccu--;
 					break;
-				case E_COMPUTE_OPERATION_SHL:if (paccu>1) accu[paccu-2]=((int)floor(accu[paccu-2]+0.5))<<((int)floor(accu[paccu-1]+0.5));
+				case E_COMPUTE_OPERATION_SHL:if (paccu>1) accu[paccu-2]=((int)(long long)floor(accu[paccu-2]+0.5))<<((int)floor(accu[paccu-1]+0.5));
 								if (((int)accu[paccu-1])>31 || ((int)accu[paccu-1])<-31) {
 									if (!ae->nowarning) {
 										rasm_printf(ae,KWARNING"[%s:%d] Warning - shifting %d is architecture dependant, result forced to ZERO\n",GetExpFile(ae,didx),GetExpLine(ae,didx),(int)accu[paccu-1]);
@@ -8503,7 +8507,7 @@ printf("=== STACK EXECUTION ===\n");
 									if (paccu>1) accu[paccu-2]=0;
 								}
 								paccu--;break;
-				case E_COMPUTE_OPERATION_SHR:if (paccu>1) accu[paccu-2]=((int)floor(accu[paccu-2]+0.5))>>((int)floor(accu[paccu-1]+0.5));
+				case E_COMPUTE_OPERATION_SHR:if (paccu>1) accu[paccu-2]=((int)(long long)floor(accu[paccu-2]+0.5))>>((int)floor(accu[paccu-1]+0.5));
 								if (((int)accu[paccu-1])>31 || ((int)accu[paccu-1])<-31) {
 									if (!ae->nowarning) {
 										rasm_printf(ae,KWARNING"[%s:%d] Warning - shifting %d is architecture dependant, result forced to ZERO\n",GetExpFile(ae,didx),GetExpLine(ae,didx),(int)accu[paccu-1]);
@@ -8535,8 +8539,8 @@ printf("=== STACK EXECUTION ===\n");
 				case E_COMPUTE_OPERATION_LN:if (paccu>0) accu[paccu-1]=log(accu[paccu-1]);break;
 				case E_COMPUTE_OPERATION_LOG10:if (paccu>0) accu[paccu-1]=log10(accu[paccu-1]);break;
 				case E_COMPUTE_OPERATION_SQRT:if (paccu>0) accu[paccu-1]=sqrt(accu[paccu-1]);break;
-				case E_COMPUTE_OPERATION_LOW:if (paccu>0) accu[paccu-1]=((int)floor(accu[paccu-1]+0.5))&0xFF;break;
-				case E_COMPUTE_OPERATION_HIGH:if (paccu>0) accu[paccu-1]=(((int)floor(accu[paccu-1]+0.5))&0xFF00)>>8;break;
+				case E_COMPUTE_OPERATION_LOW:if (paccu>0) accu[paccu-1]=((int)(long long)floor(accu[paccu-1]+0.5))&0xFF;break;
+				case E_COMPUTE_OPERATION_HIGH:if (paccu>0) accu[paccu-1]=(((int)(long long)floor(accu[paccu-1]+0.5))&0xFF00)>>8;break;
 				case E_COMPUTE_OPERATION_PSG:if (paccu>0) accu[paccu-1]=ae->psgfine[((int)floor(accu[paccu-1]+0.5))&0xFF];break;
 				case E_COMPUTE_OPERATION_RND:if (paccu>0) {
 								     int zemod;

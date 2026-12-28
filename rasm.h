@@ -1,8 +1,8 @@
 #define PROGRAM_NAME      "RASM"
 #define PROGRAM_VERSION   "3.4"
-#define PROGRAM_SUBVERSION   ".0"
-#define PROGRAM_VERSION_FLOAT   "3.4"
-#define PROGRAM_DATE      "25/12/2026"
+#define PROGRAM_SUBVERSION   ".1"
+#define PROGRAM_VERSION_FLOAT   "3.41"
+#define PROGRAM_DATE      "28/12/2026"
 #define PROGRAM_COPYRIGHT "© 2017 BERGE Edouard / roudoudou"
 #ifndef SUPERFAST
 #define RELEASE_NAME      "Singularity"

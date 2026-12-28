@@ -8,7 +8,9 @@ struct s_campagne {
 };
 
 static struct s_campagne campagne_lz[]={
+#ifndef NOAPULTRA
 	{"mod_c16_inst_lz","struct ss: f1 defb 1: f2 defw 2: endstruct: module m1: lzx0: defs 20: struct ss ii: struct ss jj,2: lzclose: aft defw ii,jj1,aft",0,15,"\201\000\143\001\002\315\372\125\126\024\000\032\000\011\000"},
+#endif
 	{"lz_noclose","lz48: nop",1,-1,""},
 	{"lz_org","lz48: org #100: lzclose",1,-1,""},
 	{"lz_equ_dollar1","lz48: nop 40: lzclose: nop 3: v1 equ $+1: ld a,0: nop 5: ld (v1),a",0,19,"\000\017\025\000\000\377\000\000\000\076\000\000\000\000\000\000\062\012\000"},
@@ -71,17 +73,19 @@ static struct s_campagne campagne_lz[]={
 	{"lz_dollar_2e_zone_variable","lz48:nop 40:lzclose:lz48:aa:nop 4:bb:v1=bb-aa:db v1:nop 40:lzclose",0,17,"\000\017\025\000\000\377\000\000\000\021\004\004\017\022\003\000\377"},
 	{"lz_dollar_2e_zone_defs","lz48:nop 40:lzclose:lz48:aa:nop 4:defs 10-($-aa),5:nop 40:lzclose",0,19,"\000\017\025\000\000\377\000\000\000\022\005\000\001\011\017\022\003\000\377"},
 	{"lz_ouvert0","lz48: defs 256: lzclose: lz48",1,-1,""},
-	{"lz_ouvert1","lzx0: nop 16: lzclose: lzx0: org 5",1,-1,""},
 	{"lz_ouvert2","lz48: defs 40: lzclose: aa: lz48: defs 40: jp aa",1,-1,""},
 	{"lz_vide0","lz48: lzclose: defb 1",0,1,"\001"},
 	{"lz_vide1","defb 1: lzx0: lab: lzclose: defb 2: defw lab",0,4,"\001\002\001\000"},
 	{"lz_vide2","lz48: if 0: defb 1: endif: lzclose: lz48: defs 30: lzclose: aa: defw aa",0,8,"\000\017\013\000\000\377\006\000"},
 	{"lz_gros0","lz48: defb 1,2,3: lzclose: aa: defb 1: defw aa",0,6,"\001\002\003\001\003\000"},
+#ifndef NOAPULTRA
+	{"lz_ouvert1","lzx0: nop 16: lzclose: lzx0: org 5",1,-1,""},
 	{"lz_gros1","lzx0: defb 1,2,3: lzclose: defb 1",0,4,"\001\002\003\001"},
 	{"lz_zx0b0","lzx0b: defb 'atukhols': lzclose: defb 1",0,9,"\141\164\165\153\150\157\154\163\001"},
 	{"lz_zx0b1","lzx0b: aa: defb 1,2,3: defw aa: lzclose: bb: defw bb",0,7,"\001\002\003\000\000\005\000"},
 	{"lz_zx0b2","lzx0b: defb 1: lzclose: lzx0b: defb 1,2: lzclose: lzx0: defb 1,2: lzclose",0,5,"\001\001\002\001\002"},
 	{"lz_zx0b3","lzx0b: defs 40: lzclose: lzx0b: defb 1,2,3: lzclose: aa: defw aa",0,10,"\250\252\366\000\053\001\002\003\010\000"},
+#endif
 	{"struct_lz_decl_apres","org #100: lz48: defs 50,1: lzclose: struct ss: f1 defb 3: f2 defb 4: endstruct: zz: defw zz",0,8,"\001\017\037\000\000\377\006\001"},
 	{"struct_lz_inst_apres","struct ss: f1 defb 3: f2 defb 4: endstruct: org #100: lz48: defs 50,1: lzclose: struct ss ii: defw ii,ii.f2",0,12,"\001\017\037\000\000\377\003\004\006\001\007\001"},
 	{"struct_lz_inst_2e_zone","struct ss: f1 defb 3: f2 defb 4: endstruct: org #100: lz48: defs 50,1: lzclose: lz48: struct ss ii: defw ii,ii.f2: defs 50,1: lzclose: nop",0,18,"\001\017\037\000\000\377\003\137\004\006\001\007\001\040\000\000\377\000"},
@@ -994,6 +998,7 @@ static struct s_campagne campagne_inc_tags[]={
 	{"inc_incl48","aa=4: a1: incl48 'rasmoutput_crunch4.bin': a2: incl48 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
 	{"inc_incl49","aa=4: a1: incl49 'rasmoutput_crunch4.bin': a2: incl49 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
 	{"inc_inclzt","aa=4: a1: inclzt 'rasmoutput_crunch4.bin': a2: inclzt 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+#ifndef NOAPULTRA
 	{"inc_inclzsa1","aa=4: a1: inclzsa1 'rasmoutput_crunch4.bin': a2: inclzsa1 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
 	{"inc_inclzsa2","aa=4: a1: inclzsa2 'rasmoutput_crunch4.bin': a2: inclzsa2 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
 	{"inc_inczx0","aa=4: a1: inczx0 'rasmoutput_crunch4.bin': a2: inczx0 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
@@ -1001,6 +1006,7 @@ static struct s_campagne campagne_inc_tags[]={
 	{"inc_inczx7","aa=4: a1: inczx7 'rasmoutput_crunch4.bin': a2: inczx7 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
 	{"inc_incapu","aa=4: a1: incapu 'rasmoutput_crunch4.bin': a2: incapu 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
 	{"inc_incexo","aa=4: a1: incexo 'rasmoutput_crunch4.bin': a2: incexo 'rasmoutput_crunch{aa}.bin': a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
+#endif
 	{"inc_wav_prepare","defb 82,73,70,70,100,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,1,0,1,0,64,31,0,0,64,31,0,0,1,0,8,0,100,97,116,97,64,0,0,0,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159: save 'rasmoutput_wav4.wav',0,$",0,-1,""},
 	{"inc_wav","aa=4: a1: incwav 'rasmoutput_wav4.wav',SMP: a2: incwav 'rasmoutput_wav{aa}.wav',SMP: a3: assert a3-a2==a2-a1: assert a2>a1",0,-1,""},
 	{NULL,NULL,0,0,NULL}
