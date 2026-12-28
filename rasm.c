@@ -6962,7 +6962,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid hex number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 							break;
 						}
-						curval=strtol(ae->computectx->varbuffer+minusptr+2,NULL,16);
+						curval=strtoll(ae->computectx->varbuffer+minusptr+2,NULL,16);
 						break;
 					} else
 					/* 0b binary value hack */
@@ -6972,7 +6972,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid binary number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 							break;
 						}
-						curval=strtol(ae->computectx->varbuffer+minusptr+2,NULL,2);
+						curval=strtoll(ae->computectx->varbuffer+minusptr+2,NULL,2);
 						break;
 					}
 					/* 0o octal value hack */
@@ -6982,7 +6982,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 							MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid octal number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 							break;
 						}
-						curval=strtol(ae->computectx->varbuffer+minusptr+2,NULL,8);
+						curval=strtoll(ae->computectx->varbuffer+minusptr+2,NULL,8);
 						break;
 					}
 				case '1':
@@ -7004,14 +7004,14 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 									if (ae->AutomateHexa[(int)ae->computectx->varbuffer[icheck]&0xFF]) continue;
 									MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid hex number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 								}
-								curval=strtol(ae->computectx->varbuffer+minusptr,NULL,16);
+								curval=strtoll(ae->computectx->varbuffer+minusptr,NULL,16);
 								break;
 							case 'B':
 								for (icheck=minusptr;ae->computectx->varbuffer[icheck+1];icheck++) {
 									if (ae->computectx->varbuffer[icheck]=='0' || ae->computectx->varbuffer[icheck]=='1') continue;
 									MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid binary number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 								}
-								curval=strtol(ae->computectx->varbuffer+minusptr,NULL,2);
+								curval=strtoll(ae->computectx->varbuffer+minusptr,NULL,2);
 								break;
 							default:
 								MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
@@ -7032,7 +7032,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 						MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid binary number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 						break;
 					}
-					curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,2);
+					curval=strtoll(ae->computectx->varbuffer+minusptr+1,NULL,2);
 					break;
 				case '#':
 					/* check number */
@@ -7044,7 +7044,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 						MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid hex number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 						break;
 					}
-					curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,16);
+					curval=strtoll(ae->computectx->varbuffer+minusptr+1,NULL,16);
 					break;
 				default:
 					if (!curlyflag) {
@@ -7055,7 +7055,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 								MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid hex number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 								break;
 							}
-							curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,16);
+							curval=strtoll(ae->computectx->varbuffer+minusptr+1,NULL,16);
 							break;
 						}
 						/* @ octal value hack */
@@ -7065,7 +7065,7 @@ double ComputeExpressionCore(struct s_assenv *ae,char *original_zeexpression,con
 								MakeError(ae,GetExpIdx(ae,didx),GetExpFile(ae,didx),GetExpLine(ae,didx),"expression [%s] - %s is not a valid octal number\n",TradExpression(zeexpression),ae->computectx->varbuffer);
 								break;
 							}
-							curval=strtol(ae->computectx->varbuffer+minusptr+1,NULL,8);
+							curval=strtoll(ae->computectx->varbuffer+minusptr+1,NULL,8);
 							break;
 						}
 					} else { // curlyflag
@@ -10771,7 +10771,7 @@ void PopAllExpression(struct s_assenv *ae, const int crunched_zone)
 #endif
 		lastErr=ae->nberr;
 		v=ComputeExpressionCore(ae,expr,ae->expression[i].ptr,i);
-		r=(long)floor(v+ae->rough);
+		r=(long)(long long)floor(v+ae->rough); /* long is 32 bits on Windows */
 #if TRACE_POPEXPR
 		printf("resultat du compute=>%ld (%lf + rough=%lf)\n",r,v,ae->rough);
 #endif
